@@ -1,6 +1,6 @@
 import json
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +26,6 @@ class Message:
     created_at: int
     type: Literal["text", "file", "error"]
     text: str = field(default="", repr=False)
-    automated: bool = False
     filename: str = ""
     file_id: int | None = None
     _key: bytes = field(default=b"", repr=False)
@@ -143,10 +142,10 @@ class Client:
             "receiver": receiver, "ciphertext": crypto.encode(encrypted), "iv": iv
         }).json()["message_id"]
 
-    def send_message(self, receiver: str, text: str, *, automated: bool = False) -> int:
+    def send_message(self, receiver: str, text: str) -> int:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("消息不能为空")
-        return self._send(receiver, {"type": "text", "text": text, "automated": automated},
+        return self._send(receiver, {"type": "text", "text": text},
                           self._shared_key(receiver))
 
     def send_file(self, receiver: str, path: str | Path) -> int:
@@ -182,7 +181,7 @@ class Client:
             raise ValueError
         meta = (row["id"], row["sender"], row["created_at"])
         if body.get("type") == "text" and isinstance(body.get("text"), str):
-            return Message(*meta, "text", text=body["text"], automated=body.get("automated") is True)
+            return Message(*meta, "text", text=body["text"])
         if (body.get("type") == "file" and type(body.get("file_id")) is int
                 and body["file_id"] > 0 and isinstance(body.get("filename"), str)):
             crypto.decode(body["iv"], 12)
@@ -225,21 +224,3 @@ class Client:
                 delay = interval
                 yield from messages
             stop.wait(delay)
-
-    def run_bot(self, handler: Callable[[Message], str | None], *, interval: float = 3,
-                stop: Event | None = None, on_error: Callable[[Message, Exception], None] | None = None) -> None:
-        """Reply to human text messages. Return None from handler to skip a reply."""
-        for msg in self.listen(interval, stop=stop):
-            try:
-                if msg.type == "error":
-                    raise ChatError(msg.error)
-                if msg.type != "text" or msg.automated:
-                    continue
-                reply = handler(msg)
-                if reply is not None:
-                    self.send_message(msg.sender, reply, automated=True)
-            except Exception as exc:
-                if on_error:
-                    on_error(msg, exc)
-                else:
-                    log.warning("消息 %d 处理失败 (%s)", msg.id, type(exc).__name__)

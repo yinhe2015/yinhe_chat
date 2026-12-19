@@ -21,9 +21,11 @@ flask --app app run --host=0.0.0.0 --port=5000
 
 两台设备连接同一局域网，在浏览器打开终端显示的 http://服务器局域网IP:端口 。手机无法访问时检查防火墙入站权限和 Wi-Fi 设备隔离。按 Ctrl+C 停止服务。
 
-## Python SDK 和机器人
+## Python SDK
 
-在项目虚拟环境中运行 `python -m pip install -e .`，随后可用 `yinhe-chat --help`。详见 [SDK 使用指南](SDK.md)，包括命令行聊天、加密文件、回调机器人和 AI 接入。机器人请使用独立账号。
+在项目根目录执行 `python -m pip install .`，然后在 Python 应用中使用 `from yinhe_chat import Client`。客户端提供注册登录、用户列表、加密文本与文件收发、单次拉取和持续监听。消息处理和回复由调用方实现。
+
+详见 [SDK 使用指南](SDK.md)。请为 Python 客户端和网页端使用不同账号，避免覆盖公钥或抢先拉取消息。
 
 ## 双端验收
 

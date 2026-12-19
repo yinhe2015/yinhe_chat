@@ -35,7 +35,7 @@ def check(browser, url, client, path, name, subtle):
     page.fill("textarea", "网页消息 🌐")
     page.click(".primary")
     assert receive(client).text == "网页消息 🌐"
-    client.send_message(name, "Python 回复 🐍", automated=True)
+    client.send_message(name, "Python 回复 🐍")
     page.get_by_text("Python 回复 🐍").wait_for()
     page.set_input_files("#file", str(path))
     msg = receive(client)
