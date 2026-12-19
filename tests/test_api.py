@@ -1,0 +1,68 @@
+import hashlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+from app import create_app
+from db import db
+
+
+class ChatTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.app = create_app(dict(TESTING=True, DATABASE=root/'test.db', UPLOADS=root/'files'))
+        self.client = self.app.test_client()
+        self.headers = {}
+        for name in ('alice', 'bob', 'eve'):
+            data = dict(username=name, password='temp-secret')
+            self.assertEqual(self.client.post('/api/register', json=data).status_code, 200)
+            token = self.client.post('/api/login', json=data).json['token']
+            self.headers[name] = {'Authorization': 'Bearer ' + token}
+
+    def test_auth(self):
+        with self.app.app_context():
+            digests = [r[0] for r in db().execute('SELECT password_hash FROM users')]
+            self.assertEqual(len(set(digests)), 3)
+            for digest in digests:
+                self.assertEqual(len(digest), 48)
+                self.assertEqual(digest[16:], hashlib.pbkdf2_hmac(
+                    'sha256', b'temp-secret', digest[:16], 200000))
+        data = dict(username='alice', password='wrong')
+        self.assertEqual(self.client.post('/api/register', json=data).status_code, 409)
+        self.assertEqual(self.client.post('/api/login', json=data).status_code, 401)
+        h = self.headers['alice']
+        self.assertEqual(self.client.get('/api/users', headers=h).json['users'], ['alice','bob','eve'])
+        self.assertEqual(self.client.post('/api/logout', headers=h).status_code, 200)
+        self.assertEqual(self.client.get('/api/users', headers=h).status_code, 401)
+
+    def test_files(self):
+        data = dict(receiver='bob', filename='../../a', file=(io.BytesIO(b'opaque'), 'x'))
+        result = self.client.post('/api/files', data=data, headers=self.headers['alice'])
+        url = '/api/files/' + str(result.json['file_id'])
+        for name in ('alice', 'bob'):
+            with self.client.get(url, headers=self.headers[name]) as response:
+                self.assertEqual(response.data, b'opaque')
+        self.assertEqual(self.client.get(url, headers=self.headers['eve']).status_code, 403)
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self.client.get('/api/files/999', headers=self.headers['eve']).status_code, 404)
+        self.app.config['MAX_CONTENT_LENGTH'] = 100
+        result = self.client.post('/api/files', headers=self.headers['alice'],
+                                  data={'file': (io.BytesIO(bytes(150)), 'x')})
+        self.assertEqual(result.status_code, 413)
+
+    def test_delivery(self):
+        body = dict(receiver='bob', iv='A'*16, ciphertext='B'*32)
+        result = self.client.post('/api/messages', json=body, headers=self.headers['alice'])
+        self.assertTrue(result.json['ok'])
+
+        def pending(name):
+            return self.client.get('/api/messages/pending', headers=self.headers[name]).json['messages']
+
+        self.assertEqual(pending('eve'), [])
+        batch = pending('bob')
+        self.assertEqual(batch[0]['sender'], 'alice')
+        self.assertEqual(batch[0]['ciphertext'], body['ciphertext'])
+        self.assertEqual(pending('bob'), [])

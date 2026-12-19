@@ -1,0 +1,71 @@
+* { box-sizing:border-box }
+body { margin:0; color:#16233d; font:15px/1.6 system-ui,sans-serif; background:#edf1f8; display:grid; place-items:center; min-height:100dvh }
+button,input,textarea { font:inherit; color:inherit; border:1px solid #dae1ed; background:white; border-radius:12px; padding:11px 15px; min-width:0 }
+button { cursor:pointer; font-weight:550; transition:.15s }
+button:hover { background:#eef3ff }
+button:disabled { opacity:.55; cursor:default }
+:focus-visible { outline:3px solid #91afff }
+.primary { background:#315de2; border-color:transparent; color:white }
+.primary:hover { background:#264dc4 }
+.portal,.shell { background:white; box-shadow:0 24px 75px #12285316; display:grid; width:min(94vw,940px); border-radius:26px; overflow:hidden }
+.portal { grid-template-columns:1fr 1fr }
+.sky { background:radial-gradient(ellipse at 80% 40%,#2645a0,transparent 63%),linear-gradient(150deg,#0b183d,#152c70 61%,#071639); color:white; padding:40px; position:relative; overflow:hidden; display:flex; flex-direction:column; justify-content:space-between }
+.brand,header,.title,fieldset { display:flex; align-items:center; gap:12px }
+.brand { font-size:20px; font-weight:700; letter-spacing:1px; white-space:nowrap }
+.logo { display:grid; place-items:center; border-radius:13px 13px 13px 3px; width:37px; height:35px; background:#9ff3df; color:#122965; font-size:25px; line-height:1 }
+.caption,.brand { z-index:1 }
+.caption strong { font-size:34px; line-height:1.35 }
+.caption p { margin:12px 0 0; color:#bed2ff }
+.orbit { position:absolute; width:100%; aspect-ratio:1; left:0; top:43%; transform:translateY(-50%) rotate(-25deg); display:grid; place-items:center }
+.planet { width:41%; aspect-ratio:1; border-radius:50%; background:radial-gradient(circle at 32% 13%,#e2fffb,#69e7dc 19%,#4188fb 45%,#1a3888 68%,#0a1847 85%); box-shadow:0 0 65px #579cff70,inset -1px -2px 6px #8abaff }
+.orbit i,.orbit:before { position:absolute; width:82%; height:20%; border-radius:50%; border:1px solid #a3d6ff80; border-bottom:3px solid #bbfaff; clip-path:polygon(0 0,24% 0,24% 50%,76% 50%,76% 0,100% 0,100% 100%,0 100%) }
+.orbit:before { content:''; width:76%; height:18%; border-bottom:7px solid #acfff9aa }
+.orbit i:nth-child(3),.orbit i:nth-child(4) { width:120%; height:62%; clip-path:none; border:1px solid #bedaff3d }
+.orbit i:nth-child(4) { width:153%; height:80% }
+.orbit i:after { content:''; position:absolute; left:25%; top:6%; width:9px; height:9px; border-radius:50%; background:#bdfbf8; box-shadow:0 0 14px #91ecff }
+.orbit i:nth-child(3):after { left:76%; top:92% }
+.orbit:after { content:''; position:absolute; width:3px; height:3px; border-radius:50%; box-shadow:-137px -90px white,100px -145px #fff9,150px 80px white,185px -42px #fff9,-104px 118px #fff9,-46px -156px white,70px 122px #fff8,-190px 14px white,158px -100px white,-18px 152px #fff8 }
+.entry { padding:64px 13% }
+small { color:#315de2; font-weight:650; letter-spacing:1px }
+h1 { margin:8px 0 26px; font-size:30px }
+label { display:block; margin-top:16px; font-size:14px; font-weight:550 }
+label input,#login button { width:100%; margin-top:8px; font-size:16px }
+input,textarea { font-weight:400; background:#f8fafe }
+.note { color:#687691; font-size:13px; text-align:center; margin:25px 0 0 }
+#status { color:#a34424; min-height:26px; font-size:13px; padding-top:4px }
+.shell { width:min(96vw,1140px); height:min(94dvh,900px); grid-template-columns:25% minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) }
+header { grid-column:1/-1; background:#112554; padding:18px 24px; color:white }
+#me { margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#logout { background:transparent; border-color:#ffffff50; padding:5px 14px; flex-shrink:0 }
+aside { background:#f6f8fe; padding:18px; overflow:auto }
+h3 { margin:4px 10px 16px }
+nav button { display:block; width:100%; background:transparent; border:none; text-align:left; overflow-wrap:anywhere }
+nav .active { color:#234fbf; background:#e0e9ff }
+.unread:before { content:'● '; color:#3562e9 }
+.room { display:flex; flex-direction:column; min-height:0 }
+.title { padding:18px 24px; justify-content:space-between; border-bottom:1px solid #edf1f8; overflow-wrap:anywhere }
+.title small { flex-shrink:0 }
+#thread { overflow:auto; padding:20px; flex:1 }
+#thread:empty:before { content:'暂无消息'; display:block; color:#76829c; text-align:center; margin-top:12vh }
+article { padding:10px 15px; margin:10px 0; border-radius:4px 16px 16px; white-space:pre-wrap; overflow-wrap:anywhere; background:#eff3fb; width:fit-content; max-width:82% }
+.mine { margin-left:auto; background:#315de2; color:white; border-radius:16px 4px 16px 16px }
+article button { padding:0; border:0; background:transparent!important; text-decoration:underline; overflow-wrap:anywhere }
+time { display:block; font-size:11px; opacity:.75; text-align:right }
+.room #status { padding-left:18px }
+fieldset { margin:0; min-width:0; padding:16px; border:none; border-top:1px solid #edf1f8 }
+textarea { flex:1; resize:none; font-size:16px }
+@media(max-width:720px) {
+  .portal,.shell { width:100%; border-radius:0; min-height:100dvh; grid-template-columns:minmax(0,1fr) }
+  .portal { grid-template-rows:145px 1fr }
+  .sky { padding:24px }
+  .caption strong,h3 { display:none }
+  .caption p { font-size:13px }
+  .orbit { width:210px; left:auto; right:-28px }
+  .entry { padding:32px 8% }
+  .shell { grid-template-rows:auto auto minmax(0,1fr) }
+  aside { padding:7px }
+  nav { display:flex; overflow:auto }
+  nav button { width:auto; white-space:nowrap }
+  header,fieldset,.title { padding:12px; gap:7px }
+  fieldset button { padding:10px }
+}

@@ -1,0 +1,14 @@
+{
+  "dependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.1",
+    "esbuild": "0.28.2"
+  },
+  "private": true,
+  "scripts": {
+    "build": "esbuild fallback.js --bundle --minify --format=esm --outfile=static/noble.js"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>聊天</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body class="chat">
+<main class="shell">
+  <header><div class="brand"><span class="logo">✦</span>聊天</div>
+    <b id="me"></b><button id="logout">登出</button></header>
+  <aside><h3>联系人</h3><nav id="users"></nav></aside>
+  <section class="room">
+    <div class="title"><strong id="peer">选择联系人</strong><small>端到端加密</small></div>
+    <div id="thread" role="log"></div>
+    <div id="status" role="status"></div>
+    <form id="compose">
+      <fieldset disabled>
+        <input type="file" id="file" hidden>
+        <button type="button" id="attach" title="选择并发送文件">文件</button>
+        <textarea rows="1" placeholder="输入消息…" aria-label="消息" required></textarea>
+        <button class="primary">发送</button>
+      </fieldset>
+    </form>
+  </section>
+</main>
+</body>
+</html>

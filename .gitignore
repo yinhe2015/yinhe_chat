@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+node_modules/
+chat.db*
+uploads/
+.DS_Store
+*.egg-info/
+build/
+dist/
+*.pem
+.env

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>聊天 · 登录</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body class="welcome">
+<main class="portal">
+  <section class="sky">
+    <div class="brand"><span class="logo">✦</span>聊天</div>
+    <div class="orbit" aria-hidden="true"><div class="planet"></div><i></i><i></i><i></i></div>
+    <div class="caption"><strong>同一片星空，<br>同一个局域网。</strong>
+      <p>端到端加密的文字与文件传输</p></div>
+  </section>
+  <section class="entry">
+    <form id="login">
+      <small>YINHE &nbsp; / &nbsp; LAN CHAT</small>
+      <h1>欢迎回来</h1>
+      <label>用户名<input name="username" placeholder="输入用户名" autocomplete="username" required></label>
+      <label>密码<input type="password" name="password" placeholder="输入密码" autocomplete="current-password" required></label>
+      <div id="status" role="status"></div>
+      <button class="primary">登录</button>
+      <button type="submit" id="register">注册新账号</button>
+      <p class="note">测试版 v0.1 · 仅限可信局域网<br>HTTP 会明文传输密码，请使用临时密码。</p>
+    </form>
+  </section>
+</main>
+</body>
+</html>
