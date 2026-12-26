@@ -9,7 +9,7 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 
 from app import create_app
 from db import db
-from yinhe_chat import APIError, ChatError, Client, KeyConflict
+from yinhe_chat import APIError, ChatError, Client, KeyConflict, _crypto
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -44,18 +44,50 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(client.login(name, "temp"), uid)
         return client
 
-    def test_login_and_key_conflict(self):
+    def test_login_on_another_device(self):
         self.assertEqual(self.bob.users(), ["小星 #1", "bob"])
         with Client(self.url, key_dir=self.root/"different") as other:
             with self.assertRaises(APIError) as error:
                 other.login("bob", "bad")
             self.assertEqual(error.exception.status_code, 401)
-            with self.assertRaises(KeyConflict):
-                other.login("bob", "temp")
+            self.alice.send_message("bob", "登记前")
+            other.login("bob", "temp")
+            self.assertEqual(other.poll(), [])
+            self.assertEqual(self.bob.poll()[0].text, "登记前")
+            mid = self.alice.send_message("bob", "两端")
+            for client in (other, self.bob):
+                msg, = client.poll()
+                self.assertEqual((msg.id, msg.text), (mid, "两端"))
+                self.assertEqual(client.poll(), [])
+            other.send_message("小星 #1", "电脑二")
+            self.bob.send_message("小星 #1", "电脑一")
+            self.assertEqual([m.text for m in self.alice.poll()], ["电脑二", "电脑一"])
         with self.app.app_context():
             self.assertEqual(db().execute("SELECT count(*) FROM tokens").fetchone()[0], 2)
         self.alice.send_message("bob", "still works")
         self.assertEqual(self.bob.poll()[0].text, "still works")
+
+        with Client(self.url, key_dir=self.root/"different") as restarted:
+            restarted.login("bob", "temp")
+            self.assertEqual([m.text for m in restarted.poll()], ["still works"])
+            with self.app.app_context():
+                self.assertEqual(db().execute("SELECT count(*) FROM devices").fetchone()[0], 3)
+
+    def test_corrupt_key_is_not_replaced(self):
+        self.bob.logout()
+        path = _crypto.key_path(self.root / "keys", self.url, "bob")
+        path.write_bytes(b"invalid")
+        with self.assertRaises(KeyConflict):
+            self.bob.login("bob", "temp")
+        self.assertEqual(path.read_bytes(), b"invalid")
+
+    def test_device_added_during_send(self):
+        keys = self.alice._shared_keys("bob")
+        with Client(self.url, key_dir=self.root/"extra") as extra:
+            extra.login("bob", "temp")
+            mid = self.alice._send("bob", {"type": "text", "text": "race"}, keys)
+            for client in (extra, self.bob):
+                self.assertEqual([m.id for m in client.poll()], [mid])
 
     def test_offline_file_and_invalid_message(self):
         self.bob.logout()

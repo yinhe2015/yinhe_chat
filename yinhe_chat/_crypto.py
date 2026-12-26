@@ -52,11 +52,13 @@ def private_key(path: Path, *, create: bool) -> ec.EllipticCurvePrivateKey:
     return key
 
 
-def public_jwk(key: ec.EllipticCurvePrivateKey) -> str:
+def public_jwk(key: ec.EllipticCurvePrivateKey | ec.EllipticCurvePublicKey) -> str:
     def coordinate(n: int) -> str:
         return base64.urlsafe_b64encode(n.to_bytes(32, "big")).decode().rstrip("=")
 
-    point = key.public_key().public_numbers()
+    if isinstance(key, ec.EllipticCurvePrivateKey):
+        key = key.public_key()
+    point = key.public_numbers()
     return json.dumps({"kty": "EC", "crv": "P-256", "x": coordinate(point.x),
                        "y": coordinate(point.y)})
 

@@ -1,5 +1,7 @@
+import json
 import sqlite3
 from flask import current_app, g
+from yinhe_chat._crypto import parse_jwk, public_jwk
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -10,9 +12,9 @@ CREATE TABLE IF NOT EXISTS tokens (
  token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
  created_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS user_keys (
- user_id INTEGER PRIMARY KEY REFERENCES users(id), public_key TEXT NOT NULL,
- updated_at INTEGER NOT NULL
+CREATE TABLE IF NOT EXISTS devices (
+ id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+ public_key TEXT NOT NULL, UNIQUE(user_id, public_key)
 );
 CREATE TABLE IF NOT EXISTS messages (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,3 +46,40 @@ def close_db(error):
     conn = g.pop('db', None)
     if conn is not None:
         conn.close()
+
+
+def canonical_key(raw):
+    try:
+        if 'd' in json.loads(raw):
+            raise ValueError
+        return public_jwk(parse_jwk(raw))
+    except (TypeError, KeyError, ValueError, RecursionError) as exc:
+        raise ValueError('请提供 P-256 公钥') from exc
+
+
+def initialize():
+    conn = db()
+    conn.executescript(SCHEMA)
+    with conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('PRAGMA user_version').fetchone()[0] >= 1:
+            return
+        conn.execute('ALTER TABLE tokens ADD COLUMN device_id INTEGER REFERENCES devices(id)')
+        conn.execute('ALTER TABLE messages ADD COLUMN sender_device INTEGER REFERENCES devices(id)')
+        conn.execute('ALTER TABLE messages ADD COLUMN receiver_device INTEGER REFERENCES devices(id)')
+        conn.execute('ALTER TABLE messages ADD COLUMN logical_id INTEGER')
+        conn.execute('CREATE INDEX device_pending ON messages(receiver_device,id) WHERE delivered=0')
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_keys'").fetchone():
+            for uid, raw in conn.execute('SELECT user_id,public_key FROM user_keys'):
+                try:
+                    public = canonical_key(raw)
+                except ValueError:
+                    current_app.logger.warning('跳过用户 %s 的无效旧公钥，原记录保留在 user_keys', uid)
+                    continue
+                conn.execute('INSERT INTO devices(user_id,public_key) VALUES(?,?)',
+                             (uid, public))
+            conn.execute('UPDATE messages SET '
+                         'sender_device=(SELECT id FROM devices WHERE user_id=sender_id), '
+                         'receiver_device=(SELECT id FROM devices WHERE user_id=receiver_id) '
+                         'WHERE delivered=0')
+        conn.execute('PRAGMA user_version=1')

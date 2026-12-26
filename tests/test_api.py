@@ -1,11 +1,13 @@
 import hashlib
 import io
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
 
 from app import create_app
-from db import db
+from db import db, SCHEMA
+from yinhe_chat import _crypto
 
 
 class ChatTests(unittest.TestCase):
@@ -66,3 +68,30 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(batch[0]['sender'], 'alice')
         self.assertEqual(batch[0]['ciphertext'], body['ciphertext'])
         self.assertEqual(pending('bob'), [])
+
+    def test_upgrade_pending_messages(self):
+        path = self.app.config['DATABASE'].with_name('old.db')
+        keys = [_crypto.public_jwk(_crypto.private_key(path.with_suffix(ext), create=True))
+                for ext in ('.alice', '.bob')]
+        conn = sqlite3.connect(path)
+        with conn:
+            conn.executescript(SCHEMA)
+            conn.execute('CREATE TABLE user_keys(user_id INTEGER PRIMARY KEY, public_key TEXT, updated_at INTEGER)')
+            for uid, name in enumerate(('alice', 'bob'), 1):
+                conn.execute('INSERT INTO users VALUES(?,?,?,0)', (uid, name, b''))
+                conn.execute('INSERT INTO user_keys VALUES(?,?,0)', (uid, keys[uid-1]))
+            conn.execute("INSERT INTO users VALUES(3,'eve',X'',0)")
+            conn.execute('INSERT INTO user_keys VALUES(3,?,0)',
+                         ('{"kty":"EC","crv":"P-256","x":"bad","y":"bad"}',))
+            conn.execute("INSERT INTO tokens VALUES('old',2,0)")
+            conn.execute("INSERT INTO messages VALUES(1,1,2,'encrypted','iv',0,0)")
+        conn.close()
+        config = dict(TESTING=True, DATABASE=path, UPLOADS=self.app.config['UPLOADS'])
+        create_app(config)
+        client = create_app(config).test_client()
+        headers = {'Authorization': 'Bearer old'}
+        self.assertEqual(client.get('/api/devices/eve', headers=headers).status_code, 404)
+        self.assertEqual(client.post('/api/devices', headers=headers,
+                                     json={'public_key': keys[1]}).status_code, 200)
+        batch = client.get('/api/messages/pending', headers=headers).json['messages']
+        self.assertEqual([(m['id'], m['sender_key']) for m in batch], [(1, keys[0])])

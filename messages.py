@@ -1,6 +1,6 @@
 from base64 import b64decode
-from flask import Blueprint, abort, g
-from auth import authenticated, fields, receiver_id
+from flask import Blueprint, abort, g, request
+from auth import authenticated, devices, fields, receiver_id
 from db import db
 
 bp = Blueprint('messages', __name__)
@@ -9,20 +9,41 @@ bp = Blueprint('messages', __name__)
 @bp.post('/messages')
 @authenticated
 def send():
-    name, ciphertext, iv = fields('receiver', 'ciphertext', 'iv')
+    name, = fields('receiver')
     recipient = receiver_id(name)
     if recipient == g.uid:
         abort(400, '请选择其他用户')
+    data = request.get_json()
+    copies = data.get('copies', [data])
+    if not isinstance(copies, list) or not copies:
+        abort(400, '缺少设备密文')
     try:
-        if len(b64decode(iv, validate=True)) != 12 or len(b64decode(ciphertext, validate=True)) < 16:
-            raise ValueError
-    except ValueError:
+        for item in copies:
+            if (not isinstance(item, dict)
+                    or type(item.get('device_id', 0)) is not int
+                    or len(b64decode(item['iv'], validate=True)) != 12
+                    or len(b64decode(item['ciphertext'], validate=True)) < 16):
+                raise ValueError
+    except (KeyError, TypeError, ValueError):
         abort(400, '密文或 IV 格式错误')
     with db() as conn:
-        mid = conn.execute(
-            'INSERT INTO messages(sender_id,receiver_id,ciphertext,iv,created_at) '
-            'VALUES(?,?,?,?,unixepoch())', (g.uid, recipient, ciphertext, iv)
-        ).lastrowid
+        conn.execute('BEGIN IMMEDIATE')
+        targets = [d['id'] for d in devices(recipient)]
+        if not g.device and (targets or devices(g.uid)):
+            abort(409, '请升级客户端并重新登录')
+        if g.device and not targets:
+            abort(404, '对方尚未登录并生成公钥')
+        if [item.get('device_id') for item in copies] != (targets or [None]):
+            abort(409, '收件设备已变化，请重新发送')
+        mid = None
+        for item in copies:
+            row = conn.execute(
+                'INSERT INTO messages(sender_id,receiver_id,ciphertext,iv,created_at,'
+                'sender_device,receiver_device,logical_id) VALUES(?,?,?,?,unixepoch(),?,?,?)',
+                (g.uid, recipient, item['ciphertext'], item['iv'], g.device,
+                 item.get('device_id'), mid))
+            if mid is None:
+                mid = row.lastrowid
     return {'ok': True, 'message_id': mid}
 
 
@@ -30,14 +51,18 @@ def send():
 @authenticated
 def pending():
     with db() as conn:
-        # Serialize competing polls so a batch can only be claimed once.
         conn.execute('BEGIN IMMEDIATE')
+        if not g.device and devices(g.uid):
+            abort(409, '请升级客户端并重新登录')
+        args = (g.uid, g.device)
         rows = conn.execute(
-            'SELECT m.id,u.username AS sender,m.ciphertext,m.iv,m.created_at '
+            'SELECT coalesce(m.logical_id,m.id) AS id,u.username AS sender,'
+            'd.public_key AS sender_key,m.ciphertext,m.iv,m.created_at '
             'FROM messages m JOIN users u ON u.id=m.sender_id '
-            'WHERE m.receiver_id=? AND m.delivered=0 ORDER BY m.id', (g.uid,)
-        ).fetchall()
+            'LEFT JOIN devices d ON d.id=m.sender_device '
+            'WHERE m.receiver_id=? AND m.receiver_device IS ? AND m.delivered=0 ORDER BY m.id',
+            args).fetchall()
         if rows:
-            conn.execute('UPDATE messages SET delivered=1 WHERE receiver_id=? AND delivered=0',
-                         (g.uid,))
+            conn.execute('UPDATE messages SET delivered=1 WHERE receiver_id=? '
+                         'AND receiver_device IS ? AND delivered=0', args)
     return {'messages': [dict(r) for r in rows]}

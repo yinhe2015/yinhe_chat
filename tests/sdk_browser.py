@@ -50,6 +50,45 @@ def check(browser, url, client, path, name, subtle):
     print(name, "双向文本及文件互通通过")
 
 
+def check_multi(browser, url, sender, path):
+    with Client(url, key_dir=path.parent / "sdk") as sdk:
+        sdk.register("多端", "temp")
+        sdk.login("多端", "temp")
+        pages = []
+        for address in (url, url.replace("127.0.0.1", "sdk.test")):
+            page = browser.new_page()
+            page.set_default_timeout(12000)
+            page.goto(address)
+            page.fill("[name=username]", "多端")
+            page.fill("[name=password]", "temp")
+            page.click(".primary")
+            page.get_by_role("button", name="小助手", exact=True).click()
+            pages.append(page)
+        mid = sender.send_message("多端", "一起收")
+        sender.send_file("多端", path)
+        text, attachment = sdk.poll()
+        assert (text.id, text.text) == (mid, "一起收")
+        assert sdk.download_file(attachment) == path.read_bytes()
+        for index, page in enumerate(pages):
+            page.get_by_text("一起收").wait_for()
+            with page.expect_download() as download:
+                page.locator("article button").click()
+            assert download.value.path().read_bytes() == path.read_bytes()
+            page.fill("textarea", f"网页{index}")
+            page.click(".primary")
+            assert receive(sender).text == f"网页{index}"
+        pages[0].click("#logout")
+        pages[0].wait_for_url(url + "/")
+        sdk.send_message("小助手", "SDK 回复")
+        assert receive(sender).text == "SDK 回复"
+        sender.send_message("多端", "仍在线")
+        pages[1].get_by_text("仍在线").wait_for()
+        assert receive(sdk).text == "仍在线"
+        for page in pages:
+            page.close()
+        print("双网页与 SDK 同账号收发、独立登出通过")
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as pw:
         root = Path(folder)
@@ -64,3 +103,4 @@ if __name__ == "__main__":
             ]) as browser:
                 check(browser, url, client, path, "WebCrypto", True)
                 check(browser, url.replace("127.0.0.1", "sdk.test"), client, path, "Noble", False)
+                check_multi(browser, url, client, path)

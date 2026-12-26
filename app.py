@@ -5,7 +5,7 @@ from werkzeug.exceptions import HTTPException
 import auth
 import files
 import messages
-from db import db, close_db, SCHEMA
+from db import close_db, initialize
 
 
 def create_app(config=None):
@@ -17,7 +17,7 @@ def create_app(config=None):
     Path(app.config['UPLOADS']).mkdir(exist_ok=True)
     app.teardown_appcontext(close_db)
     with app.app_context():
-        db().executescript(SCHEMA)
+        initialize()
 
     for module in (auth, messages, files):
         app.register_blueprint(module.bp, url_prefix='/api')

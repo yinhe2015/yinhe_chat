@@ -1,11 +1,10 @@
 import hashlib
-import json
 import secrets
 import sqlite3
 from functools import wraps
 
 from flask import Blueprint, abort, g, request
-from db import db
+from db import db, canonical_key
 
 bp = Blueprint('auth', __name__)
 
@@ -23,10 +22,10 @@ def authenticated(fn):
     @wraps(fn)
     def wrapped(*args, **kwargs):
         scheme, _, token = request.headers.get('Authorization', '').partition(' ')
-        row = db().execute('SELECT user_id FROM tokens WHERE token=?', (token,)).fetchone()
+        row = db().execute('SELECT user_id,device_id FROM tokens WHERE token=?', (token,)).fetchone()
         if scheme.lower() != 'bearer' or not row:
             abort(401, '请重新登录')
-        g.uid, g.token = row[0], token
+        g.uid, g.device, g.token = row[0], row[1], token
         return fn(*args, **kwargs)
     return wrapped
 
@@ -67,7 +66,7 @@ def login():
         abort(401, '用户名或密码错误')
     token = secrets.token_urlsafe(32)
     with db() as conn:
-        conn.execute('INSERT INTO tokens VALUES(?,?,unixepoch())', (token, row['id']))
+        conn.execute('INSERT INTO tokens(token,user_id,created_at) VALUES(?,?,unixepoch())', (token, row['id']))
     return {'ok': True, 'token': token, 'user_id': row['id']}
 
 
@@ -85,30 +84,35 @@ def users():
     return {'users': [r[0] for r in db().execute('SELECT username FROM users ORDER BY id')]}
 
 
-@bp.post('/keys')
+def devices(uid):
+    return [dict(r) for r in db().execute(
+        'SELECT id,public_key FROM devices WHERE user_id=? ORDER BY id', (uid,))]
+
+
+@bp.post('/devices')
 @authenticated
 def publish():
     raw, = fields('public_key')
     try:
-        key = json.loads(raw)
-    except ValueError:
-        abort(400, '公钥格式错误')
-    if (not isinstance(key, dict) or 'd' in key or key.get('kty') != 'EC'
-            or key.get('crv') != 'P-256'
-            or not all(isinstance(key.get(k), str) and key[k] for k in ('x', 'y'))):
-        abort(400, '请提供 P-256 公钥')
+        public = canonical_key(raw)
+    except ValueError as exc:
+        abort(400, str(exc))
     with db() as conn:
-        conn.execute('INSERT INTO user_keys VALUES(?,?,unixepoch()) '
-                     'ON CONFLICT(user_id) DO UPDATE SET public_key=excluded.public_key, '
-                     'updated_at=excluded.updated_at', (g.uid, raw))
-    return {'ok': True}
+        conn.execute('INSERT INTO devices(user_id,public_key) VALUES(?,?) '
+                     'ON CONFLICT DO NOTHING', (g.uid, public))
+        device = conn.execute('SELECT id FROM devices WHERE user_id=? AND public_key=?',
+                              (g.uid, public)).fetchone()[0]
+        if not conn.execute('UPDATE tokens SET device_id=? WHERE token=? '
+                            'AND (device_id IS NULL OR device_id=?)',
+                            (device, g.token, device)).rowcount:
+            abort(409, '请重新登录后登记设备')
+    return {'ok': True, 'device_id': device}
 
 
-@bp.get('/keys/<username>')
+@bp.get('/devices/<username>')
 @authenticated
 def lookup(username):
-    row = db().execute('SELECT public_key FROM user_keys WHERE user_id=?',
-                       (receiver_id(username),)).fetchone()
-    if not row:
+    keys = devices(receiver_id(username))
+    if not keys:
         abort(404, '对方尚未登录并生成公钥')
-    return {'public_key': row[0]}
+    return {'devices': keys}

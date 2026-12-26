@@ -18,7 +18,7 @@ async function api(path, body, binary = false) {
   const data = await response.json()
   if (!response.ok) {
     if (response.status === 401 && !login) clearSession()
-    throw new Error(data.error)
+    throw Object.assign(new Error(data.error), { status: response.status })
   }
   return data
 }
@@ -65,10 +65,12 @@ async function start() {
     } catch (e) { status(e.message) }
   }
   const keys = await identity(me)
-  await api('keys', { public_key: JSON.stringify(keys.publicKey) })
-  async function derive(name) {
-    const data = await api('keys/' + encodeURIComponent(name))
-    return keys.derive(JSON.parse(data.public_key))
+  await api('devices', { public_key: JSON.stringify(keys.publicKey) })
+  async function recipients(name) {
+    const { devices } = await api('devices/' + encodeURIComponent(name))
+    return Promise.all(devices.map(async d => ({
+      device_id: d.id, key: await keys.derive(JSON.parse(d.public_key))
+    })))
   }
 
   const histories = new Map()
@@ -133,8 +135,9 @@ async function start() {
       const batch = new Map()
       for (const msg of messages) {
         try {
-          if (!batch.has(msg.sender)) batch.set(msg.sender, await derive(msg.sender))
-          const plain = await decrypt(batch.get(msg.sender), decode(msg.ciphertext), msg.iv)
+          if (!batch.has(msg.sender_key))
+            batch.set(msg.sender_key, await keys.derive(JSON.parse(msg.sender_key)))
+          const plain = await decrypt(batch.get(msg.sender_key), decode(msg.ciphertext), msg.iv)
           const content = JSON.parse(new TextDecoder().decode(plain))
           if (content.type === 'file') {
             if (!Number.isSafeInteger(content.file_id) || typeof content.filename !== 'string') throw Error()
@@ -157,10 +160,22 @@ async function start() {
     $('fieldset').disabled = true
     status(file ? '正在加密并上传…' : '')
     try {
-      const key = await derive(receiver)
+      let targets = await recipients(receiver)
       const content = file ? await upload(file, receiver) : { type: 'text', text }
-      const encrypted = await encrypt(key, new TextEncoder().encode(JSON.stringify(content)))
-      await api('messages', { receiver, ciphertext: base64(encrypted.bytes), iv: encrypted.iv })
+      const raw = new TextEncoder().encode(JSON.stringify(content))
+      for (let attempt = 0; ; attempt++) {
+        const copies = await Promise.all(targets.map(async ({ device_id, key }) => {
+          const { bytes, iv } = await encrypt(key, raw)
+          return { device_id, ciphertext: base64(bytes), iv }
+        }))
+        try {
+          await api('messages', { receiver, copies })
+          break
+        } catch (e) {
+          if (attempt || e.status !== 409) throw e
+          targets = await recipients(receiver)
+        }
+      }
       show(receiver, content, true)
       if (!file && active === receiver) input.value = ''
       status('')

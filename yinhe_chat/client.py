@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import _crypto as crypto
-from .errors import APIError, ChatError, KeyConflict, NetworkError
+from .errors import APIError, ChatError, NetworkError
 
 log = logging.getLogger(__name__)
 
@@ -71,15 +71,6 @@ class Client:
             "username": username, "password": password
         }).json()["user_id"]
 
-    def _public(self, username: str) -> ec.EllipticCurvePublicKey:
-        if not username or username in (".", "..") or "/" in username:
-            raise ValueError("用户名无效")
-        response = self._request("GET", "keys/" + quote(username, safe=""))
-        try:
-            return crypto.parse_jwk(response.json()["public_key"])
-        except (TypeError, KeyError, ValueError, RecursionError) as exc:
-            raise ChatError("无法读取用户公钥") from exc
-
     def login(self, username: str, password: str) -> int:
         if self.username is not None:
             raise ChatError("请先登出当前账号")
@@ -88,18 +79,9 @@ class Client:
         }).json()
         self._http.headers["Authorization"] = "Bearer " + data["token"]
         try:
-            try:
-                remote = self._public(username)
-            except APIError as exc:
-                if exc.status_code != 404:
-                    raise
-                remote = None
             path = crypto.key_path(self.key_dir, self.server, username)
-            key = crypto.private_key(path, create=remote is None)
-            if remote is None:
-                self._request("POST", "keys", json={"public_key": crypto.public_jwk(key)})
-            elif key.public_key().public_numbers() != remote.public_numbers():
-                raise KeyConflict("本地私钥与服务器公钥不匹配，请恢复原密钥或使用独立账号")
+            key = crypto.private_key(path, create=True)
+            self._request("POST", "devices", json={"public_key": crypto.public_jwk(key)})
         except BaseException:
             with suppress(ChatError):
                 self.logout()
@@ -128,32 +110,48 @@ class Client:
     def users(self) -> list[str]:
         return self._request("GET", "users").json()["users"]
 
-    def _shared_key(self, peer: str) -> bytes:
+    def _shared_keys(self, peer: str) -> dict[int, bytes]:
         if self._private is None:
             raise ChatError("请先登录")
         if peer == self.username:
             raise ValueError("请选择其他用户")
-        return self._private.exchange(ec.ECDH(), self._public(peer))
+        if not peer or peer in (".", "..") or "/" in peer:
+            raise ValueError("用户名无效")
+        response = self._request("GET", "devices/" + quote(peer, safe=""))
+        try:
+            return {d["id"]: self._private.exchange(ec.ECDH(), crypto.parse_jwk(d["public_key"]))
+                    for d in response.json()["devices"]}
+        except (TypeError, KeyError, ValueError, RecursionError) as exc:
+            raise ChatError("无法读取用户公钥") from exc
 
-    def _send(self, receiver: str, content: dict, key: bytes) -> int:
+    def _send(self, receiver: str, content: dict, keys: dict[int, bytes]) -> int:
         raw = json.dumps(content, ensure_ascii=False).encode()
-        encrypted, iv = crypto.encrypt(key, raw)
-        return self._request("POST", "messages", json={
-            "receiver": receiver, "ciphertext": crypto.encode(encrypted), "iv": iv
-        }).json()["message_id"]
+        for attempt in range(2):
+            copies = []
+            for device, key in keys.items():
+                encrypted, iv = crypto.encrypt(key, raw)
+                copies.append({"device_id": device, "ciphertext": crypto.encode(encrypted), "iv": iv})
+            try:
+                return self._request("POST", "messages", json={
+                    "receiver": receiver, "copies": copies
+                }).json()["message_id"]
+            except APIError as exc:
+                if attempt or exc.status_code != 409:
+                    raise
+                keys = self._shared_keys(receiver)
 
     def send_message(self, receiver: str, text: str) -> int:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("消息不能为空")
         return self._send(receiver, {"type": "text", "text": text},
-                          self._shared_key(receiver))
+                          self._shared_keys(receiver))
 
     def send_file(self, receiver: str, path: str | Path) -> int:
         """Return the ID of the encrypted message carrying the file key."""
         path = Path(path)
         if path.stat().st_size >= 20 * 1024**2:
             raise ValueError("上传请求不能超过 20 MiB")
-        shared = self._shared_key(receiver)
+        shared = self._shared_keys(receiver)
         key = AESGCM.generate_key(bit_length=256)
         encrypted, iv = crypto.encrypt(key, path.read_bytes())
         data = self._request("POST", "files", data={"receiver": receiver, "filename": path.name},
@@ -197,9 +195,12 @@ class Client:
         for row in rows:
             sender = row["sender"]
             try:
-                if sender not in batch:
-                    batch[sender] = self._shared_key(sender)
-                msg = self._open(row, batch[sender])
+                public = row["sender_key"]
+                if public not in batch:
+                    if self._private is None or not public:
+                        raise ChatError("缺少解密密钥")
+                    batch[public] = self._private.exchange(ec.ECDH(), crypto.parse_jwk(public))
+                msg = self._open(row, batch[public])
             except (ChatError, ValueError, KeyError, TypeError, InvalidTag, RecursionError) as exc:
                 msg = Message(row["id"], sender, row["created_at"], "error",
                               error=str(exc) if isinstance(exc, ChatError) else "解密或消息格式校验失败")

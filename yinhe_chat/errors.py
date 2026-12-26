@@ -13,4 +13,4 @@ class NetworkError(ChatError):
 
 
 class KeyConflict(ChatError):
-    """Continuing with a different private key would break the account's E2EE."""
+    """The local device private key cannot be loaded."""
