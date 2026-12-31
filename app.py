@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from flask import Flask, request
 from werkzeug.exceptions import HTTPException
@@ -14,6 +15,8 @@ def create_app(config=None):
     app.config.update(DATABASE=root / 'chat.db', UPLOADS=root / 'uploads',
                       MAX_CONTENT_LENGTH=20 * 1024**2)
     app.config.update(config or {})
+    app.logger.setLevel(logging.WARNING)
+    logging.getLogger('werkzeug').setLevel(logging.WARNING)
     Path(app.config['UPLOADS']).mkdir(exist_ok=True)
     app.teardown_appcontext(close_db)
     with app.app_context():

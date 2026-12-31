@@ -34,6 +34,7 @@ window.addEventListener('storage', e => {
 })
 
 if (login) {
+  $('#http-warning').hidden = location.protocol !== 'http:'
   if (session) location.replace('/chat.html')
   login.onsubmit = async event => {
     event.preventDefault()

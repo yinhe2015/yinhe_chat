@@ -10,7 +10,7 @@
 python -m pip install git+https://github.com/yinhe2015/yinhe_chat.git
 ```
 
-客户端只依赖 httpx 和 cryptography。服务端启动方式见 [README](https://github.com/yinhe2015/yinhe_chat#readme)。以下示例假定服务运行在本机 5001 端口，账号密码由应用传入。
+客户端只依赖 httpx 和 cryptography。服务端启动和 Nginx 配置见 [README](https://github.com/yinhe2015/yinhe_chat#readme)。以下示例使用本机测试地址，账号密码由应用传入。连接公网服务时，将 `server` 改为实际的 HTTPS 地址，例如 `https://chat.example.com`，无需添加 `/api`。
 
 ## 注册、登录和发送
 
@@ -80,7 +80,7 @@ def save_attachment(chat: Client, msg: Message, directory: Path):
 - 网页和多个 SDK 可同时登录同一账号。各设备独立接收登记后发给该账号的文本和文件，消息 ID 一致。登出不影响其他设备，重新登录可收取本设备的离线消息。其他设备发出的消息不会回送给自己。
 - 私钥默认按服务器地址和用户名保存在 `~/.yinhe-chat/keys/`。备份未加密的 PEM 并限制访问权限。同机运行多个独立监听程序时，可分别使用 `Client(server, key_dir="./bot-a")` 和 `Client(server, key_dir="./bot-b")`。共享私钥的实例会竞争同一队列。多个独立机器人都可能回复同一条消息，按需用消息 ID 去重。
 - 服务端按设备在拉取时标记投递。进程中断或解密失败后无法再次拉取该设备已投递的消息。切换到空密钥目录会登记新设备，无法接收旧设备的积压消息。升级时请同步更新服务端、网页与 SDK。
-- 聊天服务使用 HTTP，密码和令牌可被窃听，公钥未经身份验证，仅用于可信局域网。请使用临时密码。
+- HTTP 仅用于 localhost 或可信局域网测试，请使用临时密码。公网连接请直接使用 HTTPS，避免首次请求明文发送密码或令牌。应用尚未验证聊天双方的公钥身份。
 
 ## 开发测试
 

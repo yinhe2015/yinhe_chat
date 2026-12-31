@@ -1,25 +1,99 @@
 # 银河聊天 v0.1
 
-仅用于可信局域网测试。Flask 同时提供网页和 API，SQLite 数据在 chat.db，密文文件在 uploads/。两者首次运行自动创建。
+银河聊天支持加密文字和文件收发。Flask 同时提供网页和 API，首次启动会在项目目录创建 SQLite 数据库 `chat.db` 和密文文件目录 `uploads/`。
 
-## 启动
+- **本机或局域网测试**可直接运行 Flask 开发服务器，通过 localhost 或可信局域网地址访问。
+- **正式公网部署**使用 Nginx 提供 HTTPS，反向代理到本机的 Gunicorn。双方可从不同网络访问同一个 HTTPS 域名。
 
-使用 Python 3.11+ 和 SQLite 3.38+。在本目录执行以下命令。
+## 安装
+
+需要 Python 3.11+ 和 SQLite 3.38+。在项目根目录执行以下命令。
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-flask --app app run --host=0.0.0.0 --port=5000
 ```
 
-若 5000 被 macOS 控制中心等程序占用，改用以下命令。
+## 测试运行
+
+以下启动方式任选一种。按 Ctrl+C 停止服务。若端口被占用，可将命令和访问地址中的 `5001` 同时换成其他空闲端口。
+
+### 本机测试（localhost）
 
 ```sh
-.venv/bin/flask --app app run --host=0.0.0.0 --port=5001
+flask --app app run --host=127.0.0.1 --port=5001
 ```
 
-两台设备连接同一局域网，在浏览器打开终端显示的 http://服务器局域网IP:端口 。手机无法访问时检查防火墙入站权限和 Wi-Fi 设备隔离。按 Ctrl+C 停止服务。
+在本机打开 <http://localhost:5001>。要模拟两个人聊天，可分别用普通窗口和隐私窗口登录不同账号。
+
+### 可信局域网测试
+
+```sh
+flask --app app run --host=0.0.0.0 --port=5001
+```
+
+假设运行 Flask 的电脑在局域网中的 IP 是 `192.168.1.100`，其他设备就打开 `http://192.168.1.100:5001`。`0.0.0.0` 是监听地址，手机上的 `localhost` 指向手机自身。连接失败时检查防火墙入站权限和 Wi-Fi 设备隔离。
+
+HTTP 会明文传输密码和令牌，测试请用临时密码和非敏感数据。不要把 Flask 开发服务器暴露到公网。
+
+## 正式公网部署（Nginx 反向代理 + HTTPS）
+
+以下以 Linux 单机部署为例。将 `chat.example.com` 解析到服务器，安装 Nginx，为域名申请受信任的 TLS 证书并配置自动续期。网站对外只需开放 TCP 80 和 443 端口。
+
+### 1. 启动应用
+
+完成上面的安装后，在项目根目录使用普通用户运行 [Gunicorn](https://flask.palletsprojects.com/en/stable/deploying/gunicorn/)。该用户需要能写入数据库和上传目录。
+
+```sh
+python -m pip install gunicorn
+gunicorn --bind 127.0.0.1:8000 --workers 1 --threads 4 'app:create_app()'
+```
+
+正式运行时用 systemd 等管理该进程，工作目录设为项目根目录，启动命令使用虚拟环境中 `.venv/bin/gunicorn` 的绝对路径。保持后端仅监听本机回环地址。
+
+### 2. 配置 Nginx
+
+将以下配置放入 Nginx 的 `http` 块所加载的站点文件，例如 `/etc/nginx/conf.d/yinhe-chat.conf`。替换所有示例域名和[证书路径](https://nginx.org/en/docs/http/configuring_https_servers.html)。网页、静态资源和 `/api/` 共用站点根路径，上传请求上限与 Flask 一致。
+
+```nginx
+server {
+    listen 80;
+    server_name chat.example.com;
+    return 301 https://chat.example.com$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name chat.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/chat.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/chat.example.com/privkey.pem;
+    client_max_body_size 20m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+### 3. 检查并启用
+
+确保 Nginx 正在运行，检查配置通过后再重载。
+
+```sh
+sudo nginx -t && sudo systemctl reload nginx
+curl -I http://chat.example.com/
+curl -I https://chat.example.com/
+```
+
+HTTP 应返回 `301` 并跳转到 HTTPS，HTTPS 首页应返回 `200`。浏览器和 Python SDK 都直接使用 `https://chat.example.com`。可用手机移动网络和电脑分别登录，按下文“双端验收”检查消息和文件收发。
+
+**上线前注意**：当前版本允许公开注册，缺少请求限速和自动清理机制。建议先限制访问范围，配置注册和登录限速，监控磁盘用量，并定期备份 `chat.db` 和 `uploads/`。HTTPS 保护客户端到 Nginx 的连接，应用本身的限制见下文“加密和限制”。
 
 ## Python SDK
 

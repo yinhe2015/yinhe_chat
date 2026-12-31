@@ -34,7 +34,7 @@ class Message:
 
 
 class Client:
-    """Synchronous Yinhe LAN client. Use a separate instance per account."""
+    """Synchronous Yinhe Chat client. Use a separate instance per account."""
 
     def __init__(self, server: str, *, key_dir: str | Path | None = None, timeout: float = 30):
         url = httpx.URL(server)
