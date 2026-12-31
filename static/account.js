@@ -4,6 +4,9 @@ export function setupAccount(api, session, clearSession, keySlot) {
   const dialog = document.querySelector('#account')
   const form = dialog.querySelector('form')
   const settings = document.querySelector('#settings')
+  const mobileSettings = document.querySelector('#mobile-settings')
+  const title = dialog.querySelector('#account-title')
+  const close = dialog.querySelector('#close-account')
   const save = dialog.querySelector('#save')
   const error = dialog.querySelector('#account-error')
   const buttons = dialog.querySelectorAll('button')
@@ -13,7 +16,13 @@ export function setupAccount(api, session, clearSession, keySlot) {
     form.reset()
     error.textContent = ''
     dialog.dataset.mode = mode
-    save.textContent = labels[mode]
+    const menu = mode === 'menu'
+    const mobile = dialog.hasAttribute('data-mobile')
+    title.textContent = mobile && !menu ? form.querySelector('[data-mode=' + mode + ']').textContent : '账号设置'
+    close.textContent = menu ? '关闭' : '返回'
+    dialog.querySelector('#account-fields').hidden = menu
+    form.elements.current_password.disabled = menu
+    save.textContent = labels[mode] ?? ''
     for (const button of modes) button.setAttribute('aria-pressed', button.dataset.mode === mode)
     for (const label of form.querySelectorAll('[data-for]')) {
       label.hidden = label.dataset.for !== mode
@@ -24,17 +33,46 @@ export function setupAccount(api, session, clearSession, keySlot) {
       : '当前账号：' + session.username + '。保存后其他设备需要重新登录。'
   }
   settings.disabled = false
-  settings.onclick = () => {
-    select('rename')
+  mobileSettings.disabled = false
+  settings.onclick = mobileSettings.onclick = event => {
+    const mobile = event.currentTarget === mobileSettings
+    dialog.toggleAttribute('data-mobile', mobile)
+    dialog.querySelector('#logout-error').textContent = ''
+    dialog.querySelector('#account-name').textContent = session.username
+    select(mobile ? 'menu' : 'rename')
     dialog.showModal()
   }
   for (const button of modes) button.onclick = () => select(button.dataset.mode)
-  dialog.querySelector('#cancel').onclick = () => dialog.close()
-  dialog.oncancel = event => { if (save.disabled) event.preventDefault() }
+  function back() {
+    if (dialog.hasAttribute('data-mobile') && dialog.dataset.mode !== 'menu') select('menu')
+    else dialog.close()
+  }
+  close.onclick = dialog.querySelector('#cancel').onclick = back
+  dialog.oncancel = event => {
+    event.preventDefault()
+    if (!save.disabled) back()
+  }
+  const logout = document.querySelector('#logout')
+  logout.onclick = dialog.querySelector('#mobile-logout').onclick = async () => {
+    const feedback = dialog.open ? dialog.querySelector('#logout-error') : document.querySelector('#status')
+    feedback.textContent = ''
+    logout.disabled = true
+    for (const button of buttons) button.disabled = true
+    try {
+      await api('logout', {})
+      clearSession()
+    } catch (e) {
+      feedback.textContent = e.message
+    } finally {
+      logout.disabled = false
+      for (const button of buttons) button.disabled = false
+    }
+  }
   dialog.onclose = () => form.reset()
   form.onsubmit = async event => {
     event.preventDefault()
     const mode = dialog.dataset.mode
+    if (mode === 'menu' || save.disabled) return
     const body = Object.fromEntries(new FormData(form))
     if (mode === 'password' && body.new_password !== body.repeat_password) {
       error.textContent = '两次输入的新密码不一致'

@@ -61,12 +61,6 @@ async function start() {
   const { user_id, username, legacy_username } = await api('account')
   session.username = username
   $('#me').textContent = username
-  $('#logout').onclick = async () => {
-    try {
-      await api('logout', {})
-      clearSession()
-    } catch (e) { status(e.message) }
-  }
   const keySlot = legacy_username ?? '\0uid:' + user_id
   setupAccount(api, session, clearSession, keySlot)
   const keys = await identity(keySlot)
@@ -82,14 +76,32 @@ async function start() {
   const contacts = new Map()
   const thread = $('#thread')
   const input = $('textarea')
+  const picker = $('#chats')
+  function choose(id) {
+    if (picker.open) picker.close()
+    select(id)
+  }
   const spaces = new Map()
   for (const id of ['assistant', 'shared']) {
     const button = $('#' + id)
     contacts.set(id, button)
     histories.set(id, [])
     spaces.set(id, { cursor: 0, key: null, loading: null })
-    button.onclick = () => select(id)
+    button.onclick = () => choose(id)
   }
+  const sidebar = $('aside')
+  const switchChat = $('#switch-chat')
+  switchChat.disabled = false
+  switchChat.onclick = () => {
+    picker.append(sidebar)
+    picker.showModal()
+    sidebar.querySelector('.active')?.focus()
+  }
+  $('#close-chats').onclick = () => picker.close()
+  picker.onclose = () => $('.shell').insertBefore(sidebar, $('.room'))
+  const compact = matchMedia('(max-width:720px), (max-height:500px) and (pointer:coarse)')
+  compact.onchange = () => { if (!compact.matches && picker.open) picker.close() }
+
   let active
   function select(id) {
     if (active === id || (active && $('fieldset').disabled)) return
@@ -117,7 +129,7 @@ async function start() {
     if (id === user_id) return
     if (!contacts.has(id)) {
       const button = document.createElement('button')
-      button.onclick = () => select(id)
+      button.onclick = () => choose(id)
       contacts.set(id, button)
       histories.set(id, [])
       $('#users').append(button)
@@ -251,6 +263,7 @@ async function start() {
     const text = input.value.trim()
     if (!receiver || (!file && !text)) return
     $('fieldset').disabled = true
+    switchChat.disabled = true
     status(file ? '正在加密并上传…' : '')
     try {
       if (spaces.has(receiverId)) {
@@ -285,6 +298,7 @@ async function start() {
       status('')
     } catch (e) { status('发送失败。' + e.message) }
     finally {
+      switchChat.disabled = false
       $('fieldset').disabled = !active
       if (!file) input.focus()
     }
