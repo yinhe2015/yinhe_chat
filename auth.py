@@ -93,7 +93,12 @@ def logout():
 @authenticated
 def users():
     accounts = [dict(r) for r in db().execute('SELECT id,username FROM users ORDER BY id')]
-    return {'users': [a['username'] for a in accounts], 'accounts': accounts}
+
+    def latest(owner):
+        return db().execute('SELECT max(id) FROM space_messages WHERE owner=?', (owner,)).fetchone()[0] or 0
+
+    return {'users': [a['username'] for a in accounts], 'accounts': accounts,
+            'latest': {'assistant': latest(g.uid), 'shared': latest(0)}}
 
 
 def devices(uid):
@@ -124,10 +129,12 @@ def publish():
 @bp.get('/devices/<username>')
 @authenticated
 def lookup(username):
-    keys = devices(receiver_id(username))
+    uid = receiver_id(username)
+    keys = devices(uid)
     if not keys:
         abort(404, '对方尚未登录并生成公钥')
-    return {'devices': keys}
+    return {'devices': keys, 'user_id': uid,
+            'sync_devices': [d for d in devices(g.uid) if d['id'] != g.device]}
 
 
 @bp.get('/account')
@@ -202,7 +209,9 @@ def delete_account():
         ids = (g.uid, g.uid)
         blobs = conn.execute('SELECT stored_name FROM files WHERE sender_id=? OR receiver_id=?',
                              ids).fetchall()
-        conn.execute('DELETE FROM messages WHERE sender_id=? OR receiver_id=?', ids)
+        conn.execute('DELETE FROM space_messages WHERE sender_id=?', (g.uid,))
+        conn.execute('DELETE FROM space_keys WHERE owner=?', (g.uid,))
+        conn.execute('DELETE FROM messages WHERE sender_id=? OR receiver_id=? OR peer_id=?', ids + (g.uid,))
         conn.execute('DELETE FROM files WHERE sender_id=? OR receiver_id=?', ids)
         conn.execute('DELETE FROM tokens WHERE user_id=?', (g.uid,))
         conn.execute('DELETE FROM devices WHERE user_id=?', (g.uid,))

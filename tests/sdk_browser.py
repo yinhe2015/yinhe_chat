@@ -77,10 +77,49 @@ def check_multi(browser, url, sender, path):
             page.fill("textarea", f"网页{index}")
             page.click(".primary")
             assert receive(sender).text == f"网页{index}"
+        for i, page in enumerate(pages):
+            page.locator("article.mine").filter(has_text=f"网页{1-i}").wait_for()
+            assert page.locator("article.mine").count() == 2
+        pages[0].set_input_files("#file", str(path))
+        with pages[1].expect_download() as download:
+            pages[1].locator("article.mine button").click()
+        assert download.value.path().read_bytes() == path.read_bytes()
+        assert sender.download_file(receive(sender)) == path.read_bytes()
+        copies = sdk.poll(include_sent=True)
+        assert [m.text for m in copies[:2]] == ["网页0", "网页1"]
+        assert all(m.outgoing and m.peer == "小助手" for m in copies)
+        assert sdk.download_file(copies[2]) == path.read_bytes()
+        for page in pages:
+            page.click("#assistant")
+        pages[0].fill("textarea", "我的笔记")
+        pages[0].click(".primary")
+        pages[1].get_by_text("我的笔记").wait_for()
+        assert sender.space_history("assistant") == []
+        assert sdk.space_history("assistant")[0].text == "我的笔记"
+        sdk.send_space_file("assistant", path)
+        with pages[1].expect_download() as download:
+            pages[1].locator("article button").click()
+        assert download.value.path().read_bytes() == path.read_bytes()
+        pages[1].reload()
+        pages[1].click("#assistant")
+        pages[1].get_by_text("我的笔记").wait_for()
+        for page in pages:
+            page.click("#shared")
+        sender.send_space_message("shared", "公共消息")
+        for page in pages:
+            page.get_by_text("公共消息").wait_for()
+            assert page.locator("article .author").inner_text() == "小助手"
+        pages[0].set_input_files("#file", str(path))
+        pages[1].locator("article.mine button").wait_for()
+        assert sender.download_file(sender.space_history("shared")[-1]) == path.read_bytes()
+        for page in pages:
+            page.get_by_role("button", name="小助手", exact=True).click()
+        print("多端已发私聊、助手历史和共享文件通过")
         pages[0].click("#logout")
         pages[0].wait_for_url(url + "/")
         sdk.send_message("小助手", "SDK 回复")
         assert receive(sender).text == "SDK 回复"
+        pages[1].locator("article.mine").filter(has_text="SDK 回复").wait_for()
         sender.send_message("多端", "仍在线")
         pages[1].get_by_text("仍在线").wait_for()
         assert receive(sdk).text == "仍在线"

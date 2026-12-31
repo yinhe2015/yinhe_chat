@@ -21,6 +21,7 @@ async function test(browser) {
   assert(!await b.evaluate(()=>!!crypto.subtle))
   await b.waitForSelector('nav button')
   await a.waitForSelector('nav button')
+  await a.click('nav button')
   await b.fill('textarea','测试🌌')
   await b.click('.primary')
   await a.getByText('测试🌌').waitFor()

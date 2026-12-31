@@ -24,6 +24,17 @@ CREATE TABLE IF NOT EXISTS messages (
  delivered INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS pending ON messages(receiver_id,id) WHERE delivered=0;
+CREATE TABLE IF NOT EXISTS space_keys (
+ owner INTEGER PRIMARY KEY, secret BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS space_messages (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ owner INTEGER NOT NULL REFERENCES space_keys(owner),
+ sender_id INTEGER NOT NULL REFERENCES users(id),
+ ciphertext TEXT NOT NULL, iv TEXT NOT NULL, created_at INTEGER NOT NULL,
+ CHECK(owner=0 OR owner=sender_id)
+);
+CREATE INDEX IF NOT EXISTS space_history ON space_messages(owner,id);
 CREATE TABLE IF NOT EXISTS files (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  sender_id INTEGER NOT NULL REFERENCES users(id),
@@ -67,7 +78,10 @@ def initialize():
             # Older devices locate private keys by the name used before this upgrade.
             conn.execute('ALTER TABLE users ADD COLUMN legacy_username TEXT')
             conn.execute('UPDATE users SET legacy_username=username')
-            conn.execute('PRAGMA user_version=2')
+        if version < 3:
+            conn.execute('ALTER TABLE messages ADD COLUMN peer_id INTEGER REFERENCES users(id)')
+            conn.execute('ALTER TABLE files ADD COLUMN shared INTEGER NOT NULL DEFAULT 0')
+            conn.execute('PRAGMA user_version=3')
         if version >= 1:
             return
         conn.execute('ALTER TABLE tokens ADD COLUMN device_id INTEGER REFERENCES devices(id)')

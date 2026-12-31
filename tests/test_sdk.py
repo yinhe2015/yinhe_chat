@@ -203,3 +203,59 @@ class SDKTests(unittest.TestCase):
             self.bob.login("bob", "temp")
         replacement = self.account("bob")
         self.assertEqual(replacement.poll(), [])
+
+    def test_sent_copy_on_other_device(self):
+        path = self.root / "sent.bin"
+        path.write_bytes(os.urandom(5000))
+        with Client(self.url, key_dir=self.root/"second") as second:
+            stale_keys = self.bob._shared_keys("小星 #1")
+            second.login("bob", "temp")
+            second.logout()
+            mid = self.bob._send("小星 #1", {"type": "text", "text": "新消息"}, stale_keys)
+            fid = self.bob.send_file("小星 #1", path)
+            self.assertEqual(self.bob.poll(include_sent=True), [])
+            incoming, attachment = self.alice.poll(include_sent=True)
+            self.assertFalse(incoming.outgoing)
+            self.assertEqual((incoming.id, attachment.id), (mid, fid))
+            self.alice.rename("新名字", "temp")
+            second.login("bob", "temp")
+            self.assertEqual(second.poll(), [])
+            sent, file = second.poll(include_sent=True)
+            self.assertTrue(sent.outgoing and file.outgoing)
+            self.assertEqual((sent.id, sent.sender, sent.peer, sent.text), (mid, "bob", "新名字", "新消息"))
+            self.assertEqual(file.id, fid)
+            self.assertEqual(second.download_file(file), path.read_bytes())
+            self.assertEqual(second.poll(include_sent=True), [])
+            self.alice.delete_account("temp", confirm=True)
+            with self.app.app_context():
+                self.assertEqual(db().execute("SELECT count(*) FROM messages").fetchone()[0], 0)
+
+    def test_spaces_privacy_and_history(self):
+        path = self.root / "private.bin"
+        path.write_bytes(os.urandom(500))
+        self.bob.send_space_message("assistant", "备忘录")
+        self.bob.send_space_file("assistant", path)
+        self.assertEqual(self.alice.space_history("assistant"), [])
+        self.bob.send_space_message("shared", "所有人")
+        mid = self.alice.send_space_file("shared", path)
+        with Client(self.url, key_dir=self.root/"new") as other:
+            other.login("bob", "temp")
+            note, file = other.space_history("assistant")
+            self.assertEqual(note.text, "备忘录")
+            self.assertEqual(other.download_file(file), path.read_bytes())
+            with self.assertRaises(APIError) as error:
+                self.alice.download_file(file)
+            self.assertEqual(error.exception.status_code, 403)
+            self.assertEqual(other.space_history("assistant", after=note.id), [file])
+        newcomer = self.account("第三人")
+        public, attachment = newcomer.space_history("shared")
+        self.assertEqual((public.sender, public.text), ("bob", "所有人"))
+        self.assertEqual(attachment.id, mid)
+        self.assertEqual(newcomer.download_file(attachment), path.read_bytes())
+        self.assertEqual(newcomer.poll(include_sent=True), [])
+        self.bob.delete_account("temp", confirm=True)
+        self.assertEqual(newcomer.space_history("shared"), [attachment])
+        self.assertEqual(self.account("bob").space_history("assistant"), [])
+        with self.app.app_context():
+            self.assertEqual(db().execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(db().execute("SELECT count(*) FROM space_keys WHERE owner=2").fetchone()[0], 0)

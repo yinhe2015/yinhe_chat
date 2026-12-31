@@ -72,8 +72,8 @@ async function start() {
   const keys = await identity(keySlot)
   await api('devices', { public_key: JSON.stringify(keys.publicKey) })
   async function recipients(name) {
-    const { devices } = await api('devices/' + encodeURIComponent(name))
-    return Promise.all(devices.map(async d => ({
+    const { devices, sync_devices } = await api('devices/' + encodeURIComponent(name))
+    return Promise.all([...devices, ...sync_devices].map(async d => ({
       device_id: d.id, key: await keys.derive(JSON.parse(d.public_key))
     })))
   }
@@ -82,6 +82,14 @@ async function start() {
   const contacts = new Map()
   const thread = $('#thread')
   const input = $('textarea')
+  const spaces = new Map()
+  for (const id of ['assistant', 'shared']) {
+    const button = $('#' + id)
+    contacts.set(id, button)
+    histories.set(id, [])
+    spaces.set(id, { cursor: 0, key: null, loading: null })
+    button.onclick = () => select(id)
+  }
   let active
   function select(id) {
     if (active === id || (active && $('fieldset').disabled)) return
@@ -91,11 +99,19 @@ async function start() {
     button.classList.add('active')
     button.classList.remove('unread')
     $('#peer').textContent = button.textContent
+    $('#audience').textContent = id === 'shared' ? '所有登录用户可见' :
+      id === 'assistant' ? '仅自己可见' : '端到端加密'
+    $('#audience').classList.toggle('public', id === 'shared')
+    input.placeholder = id === 'shared' ? '发送给所有登录用户…' :
+      id === 'assistant' ? '发送到自己的设备…' : '输入消息…'
     $('fieldset').disabled = false
     input.value = ''
-    thread.replaceChildren(...histories.get(id))
+    const fragment = document.createDocumentFragment()
+    for (const bubble of histories.get(id)) fragment.append(bubble)
+    thread.replaceChildren(fragment)
     thread.scrollTop = thread.scrollHeight
     status('')
+    if (spaces.has(id)) refreshSpace(id).catch(e => status('读取会话失败。' + e.message))
   }
   function addContact(id, username) {
     if (id === user_id) return
@@ -112,10 +128,21 @@ async function start() {
       if (active === id) $('#peer').textContent = username
     }
   }
+  let previousAccounts
   function syncContacts(accounts) {
-    const ids = new Set(accounts.map(a => a.id))
+    const snapshot = JSON.stringify(accounts)
+    if (snapshot === previousAccounts) return
+    previousAccounts = snapshot
+    const names = new Map(accounts.map(a => [a.id, a.username]))
+    // Shared posts follow renames and disappear when the sender deletes their account.
+    for (const bubble of histories.get('shared')) {
+      const name = names.get(Number(bubble.dataset.author))
+      if (!name) bubble.remove()
+      else if (bubble.firstChild.textContent !== name) bubble.firstChild.textContent = name
+    }
+    histories.set('shared', histories.get('shared').filter(b => names.has(Number(b.dataset.author))))
     for (const [id, button] of contacts) {
-      if (ids.has(id)) continue
+      if (spaces.has(id) || names.has(id)) continue
       button.remove()
       contacts.delete(id)
       histories.delete(id)
@@ -128,7 +155,7 @@ async function start() {
     }
     for (const a of accounts) addContact(a.id, a.username)
   }
-  function show(id, content, mine, timestamp = Date.now()) {
+  function show(id, content, mine, timestamp = Date.now(), author = null) {
     if (!contacts.has(id)) return
     const bubble = document.createElement('article')
     if (mine) bubble.className = 'mine'
@@ -143,6 +170,13 @@ async function start() {
       }
       bubble.append(link)
     } else bubble.textContent = content.text
+    if (author) {
+      const label = document.createElement('strong')
+      label.className = 'author'
+      bubble.dataset.author = author.sender_id
+      label.textContent = author.sender
+      bubble.prepend(label)
+    }
     const time = document.createElement('time')
     time.textContent = new Date(timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
     bubble.append(time)
@@ -152,27 +186,57 @@ async function start() {
       thread.scrollTop = thread.scrollHeight
     } else contacts.get(id).classList.add('unread')
   }
+  async function openContent(msg, key) {
+    const plain = await decrypt(key, decode(msg.ciphertext), msg.iv)
+    const content = JSON.parse(new TextDecoder().decode(plain))
+    if (content.type === 'file') {
+      if (!Number.isSafeInteger(content.file_id) || typeof content.filename !== 'string') throw Error()
+    } else if (content.type !== 'text' || typeof content.text !== 'string') throw Error()
+    return content
+  }
+  async function readSpace(id, state) {
+    do {
+      const page = await api('spaces/' + id + '?after=' + state.cursor)
+      state.key ??= await fileKey(decode(page.key))
+      for (const msg of page.messages) {
+        let content
+        try { content = await openContent(msg, state.key) }
+        catch { content = { type: 'text', text: '消息无法解密' } }
+        show(id, content, msg.sender_id === user_id, msg.created_at * 1000,
+          id === 'shared' ? msg : null)
+        state.cursor = msg.id
+      }
+      if (!page.more) break
+    } while (active === id)
+  }
+  function refreshSpace(id) {
+    const state = spaces.get(id)
+    state.loading ??= readSpace(id, state).finally(() => { state.loading = null })
+    return state.loading
+  }
   async function poll() {
     try {
-      const { accounts } = await api('users')
+      const { accounts, latest } = await api('users')
       syncContacts(accounts)
-      const { messages } = await api('messages/pending')
-      for (const msg of messages) addContact(msg.sender_id, msg.sender)
-      if (!active && contacts.size) select(messages[0]?.sender_id || contacts.keys().next().value)
-      if (!active) $('#peer').textContent = '等待其他用户注册'
+      const { messages } = await api('messages/pending?include_sent=1')
+      for (const msg of messages) addContact(msg.peer_id ?? msg.sender_id, msg.peer ?? msg.sender)
+      if (!active) select(messages[0]?.peer_id ?? messages[0]?.sender_id ??
+        accounts.find(a => a.id !== user_id)?.id ?? 'assistant')
+      for (const [id, state] of spaces) {
+        if (latest[id] <= state.cursor) continue
+        if (id === active) refreshSpace(id).catch(e => status('读取会话失败。' + e.message))
+        else contacts.get(id).classList.add('unread')
+      }
       const batch = new Map()
       for (const msg of messages) {
         try {
           if (!batch.has(msg.sender_key))
             batch.set(msg.sender_key, await keys.derive(JSON.parse(msg.sender_key)))
-          const plain = await decrypt(batch.get(msg.sender_key), decode(msg.ciphertext), msg.iv)
-          const content = JSON.parse(new TextDecoder().decode(plain))
-          if (content.type === 'file') {
-            if (!Number.isSafeInteger(content.file_id) || typeof content.filename !== 'string') throw Error()
-          } else if (typeof content.text !== 'string') throw Error()
-          show(msg.sender_id, content, false, msg.created_at * 1000)
+          const content = await openContent(msg, batch.get(msg.sender_key))
+          show(msg.peer_id ?? msg.sender_id, content, msg.peer_id != null, msg.created_at * 1000)
         } catch {
-          show(msg.sender_id, { text: '消息无法解密，请核对登录设备。' }, false, msg.created_at * 1000)
+          show(msg.peer_id ?? msg.sender_id, { text: '消息无法解密，请核对登录设备。' },
+            msg.peer_id != null, msg.created_at * 1000)
         }
       }
       if ($('#status').textContent === '连接中断，正在重试…') status('')
@@ -189,23 +253,34 @@ async function start() {
     $('fieldset').disabled = true
     status(file ? '正在加密并上传…' : '')
     try {
-      let targets = await recipients(receiver)
-      const content = file ? await upload(file, receiver, receiverId) : { type: 'text', text }
-      const raw = new TextEncoder().encode(JSON.stringify(content))
-      for (let attempt = 0; ; attempt++) {
-        const copies = await Promise.all(targets.map(async ({ device_id, key }) => {
-          const { bytes, iv } = await encrypt(key, raw)
-          return { device_id, ciphertext: base64(bytes), iv }
-        }))
-        try {
-          await api('messages', { receiver, receiver_id: receiverId, copies })
-          break
-        } catch (e) {
-          if (attempt || e.status !== 409) throw e
-          targets = await recipients(receiver)
+      if (spaces.has(receiverId)) {
+        await refreshSpace(receiverId)
+        const content = file ? await upload(file, null, receiverId) : { type: 'text', text }
+        const raw = new TextEncoder().encode(JSON.stringify(content))
+        const { bytes, iv } = await encrypt(spaces.get(receiverId).key, raw)
+        await api('spaces/' + receiverId, { ciphertext: base64(bytes), iv })
+        // Read from the cursor so concurrent posts stay ordered and appear once.
+        if (spaces.get(receiverId).loading) await spaces.get(receiverId).loading
+        await refreshSpace(receiverId)
+      } else {
+        let targets = await recipients(receiver)
+        const content = file ? await upload(file, receiver, receiverId) : { type: 'text', text }
+        const raw = new TextEncoder().encode(JSON.stringify(content))
+        for (let attempt = 0; ; attempt++) {
+          const copies = await Promise.all(targets.map(async ({ device_id, key }) => {
+            const { bytes, iv } = await encrypt(key, raw)
+            return { device_id, ciphertext: base64(bytes), iv }
+          }))
+          try {
+            await api('messages', { receiver, receiver_id: receiverId, copies, sync: true })
+            break
+          } catch (e) {
+            if (attempt || e.status !== 409) throw e
+            targets = await recipients(receiver)
+          }
         }
+        show(receiverId, content, true)
       }
-      show(receiverId, content, true)
       if (!file && active === receiverId) input.value = ''
       status('')
     } catch (e) { status('发送失败。' + e.message) }
@@ -235,8 +310,11 @@ async function upload(file, receiver, receiverId) {
   const { bytes, iv } = await encrypt(key, new Uint8Array(await file.arrayBuffer()))
   const body = new FormData()
   body.append('file', new Blob([bytes]), 'encrypted.bin')
-  body.append('receiver', receiver)
-  body.append('receiver_id', receiverId)
+  if (receiver === null) body.append('space', receiverId)
+  else {
+    body.append('receiver', receiver)
+    body.append('receiver_id', receiverId)
+  }
   body.append('filename', file.name)
   const { file_id } = await api('files', body)
   return { type: 'file', file_id, filename: file.name, key: await exportKey(key), iv }

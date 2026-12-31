@@ -2,7 +2,7 @@ import json
 import logging
 from collections.abc import Iterator
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Event
 from typing import Literal
@@ -31,6 +31,9 @@ class Message:
     _key: bytes = field(default=b"", repr=False)
     _iv: str = field(default="", repr=False)
     error: str = ""
+    peer: str = ""
+    outgoing: bool = False
+    space: Literal["assistant", "shared"] | None = None
 
 
 class Client:
@@ -146,10 +149,10 @@ class Client:
             raise ValueError("请选择其他用户")
         if not peer or peer in (".", "..") or "/" in peer:
             raise ValueError("用户名无效")
-        response = self._request("GET", "devices/" + quote(peer, safe=""))
+        data = self._request("GET", "devices/" + quote(peer, safe="")).json()
         try:
             return {d["id"]: self._private.exchange(ec.ECDH(), crypto.parse_jwk(d["public_key"]))
-                    for d in response.json()["devices"]}
+                    for d in data["devices"] + data.get("sync_devices", [])}
         except (TypeError, KeyError, ValueError, RecursionError) as exc:
             raise ChatError("无法读取用户公钥") from exc
 
@@ -162,7 +165,7 @@ class Client:
                 copies.append({"device_id": device, "ciphertext": crypto.encode(encrypted), "iv": iv})
             try:
                 return self._request("POST", "messages", json={
-                    "receiver": receiver, "copies": copies
+                    "receiver": receiver, "copies": copies, "sync": True
                 }).json()["message_id"]
             except APIError as exc:
                 if attempt or exc.status_code != 409:
@@ -177,18 +180,56 @@ class Client:
 
     def send_file(self, receiver: str, path: str | Path) -> int:
         """Return the ID of the encrypted message carrying the file key."""
+        shared = self._shared_keys(receiver)
+        return self._send(receiver, self._upload(path, {"receiver": receiver}), shared)
+
+    def _upload(self, path: str | Path, destination: dict) -> dict:
         path = Path(path)
         if path.stat().st_size >= 20 * 1024**2:
             raise ValueError("上传请求不能超过 20 MiB")
-        shared = self._shared_keys(receiver)
         key = AESGCM.generate_key(bit_length=256)
         encrypted, iv = crypto.encrypt(key, path.read_bytes())
-        data = self._request("POST", "files", data={"receiver": receiver, "filename": path.name},
+        data = self._request("POST", "files", data={**destination, "filename": path.name},
                              files={"file": ("encrypted.bin", encrypted)}).json()
-        return self._send(receiver, {
+        return {
             "type": "file", "file_id": data["file_id"], "key": crypto.encode(key),
             "iv": iv, "filename": path.name
-        }, shared)
+        }
+
+    def _space(self, space: str, **params) -> dict:
+        if space not in ("assistant", "shared"):
+            raise ValueError("会话应为 assistant 或 shared")
+        return self._request("GET", f"spaces/{space}", params=params).json()
+
+    def _post_space(self, space: str, key: bytes, content: dict) -> int:
+        raw = json.dumps(content, ensure_ascii=False).encode()
+        encrypted, iv = crypto.encrypt(key, raw)
+        return self._request("POST", f"spaces/{space}", json={
+            "ciphertext": crypto.encode(encrypted), "iv": iv
+        }).json()["message_id"]
+
+    def send_space_message(self, space: str, text: str) -> int:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("消息不能为空")
+        key = crypto.decode(self._space(space, key_only=1)["key"], 32)
+        return self._post_space(space, key, {"type": "text", "text": text})
+
+    def send_space_file(self, space: str, path: str | Path) -> int:
+        key = crypto.decode(self._space(space, key_only=1)["key"], 32)
+        return self._post_space(space, key, self._upload(path, {"space": space}))
+
+    def space_history(self, space: str, *, after: int = 0) -> list[Message]:
+        """Read a private assistant or shared history without consuming it."""
+        result = []
+        while True:
+            page = self._space(space, after=after)
+            key = crypto.decode(page["key"], 32)
+            for row in page["messages"]:
+                msg = self._open_or_error(row, key)
+                result.append(replace(msg, space=space, outgoing=msg.sender == self.username))
+                after = msg.id
+            if not page["more"]:
+                return result
 
     def download_file(self, message: Message) -> bytes:
         """Return verified plaintext. Never write to a sender-controlled path."""
@@ -216,9 +257,18 @@ class Client:
                            _key=crypto.decode(body["key"], 32), _iv=body["iv"])
         raise ValueError
 
-    def poll(self) -> list[Message]:
+    @classmethod
+    def _open_or_error(cls, row: dict, key: bytes) -> Message:
+        try:
+            return cls._open(row, key)
+        except (ChatError, ValueError, KeyError, TypeError, InvalidTag, RecursionError) as exc:
+            return Message(row["id"], row["sender"], row["created_at"], "error",
+                           error=str(exc) if isinstance(exc, ChatError) else "解密或消息格式校验失败")
+
+    def poll(self, *, include_sent: bool = False) -> list[Message]:
         """Claim one batch. A malformed message must not discard the rest of it."""
-        rows = self._request("GET", "messages/pending").json()["messages"]
+        rows = self._request("GET", "messages/pending",
+                             params={"include_sent": int(include_sent)}).json()["messages"]
         batch = {}
         result = []
         for row in rows:
@@ -229,14 +279,16 @@ class Client:
                     if self._private is None or not public:
                         raise ChatError("缺少解密密钥")
                     batch[public] = self._private.exchange(ec.ECDH(), crypto.parse_jwk(public))
-                msg = self._open(row, batch[public])
+                msg = self._open_or_error(row, batch[public])
             except (ChatError, ValueError, KeyError, TypeError, InvalidTag, RecursionError) as exc:
                 msg = Message(row["id"], sender, row["created_at"], "error",
                               error=str(exc) if isinstance(exc, ChatError) else "解密或消息格式校验失败")
-            result.append(msg)
+            result.append(replace(msg, peer=row.get("peer") or sender,
+                                  outgoing=row.get("peer_id") is not None))
         return result
 
-    def listen(self, interval: float = 3, *, stop: Event | None = None) -> Iterator[Message]:
+    def listen(self, interval: float = 3, *, stop: Event | None = None,
+               include_sent: bool = False) -> Iterator[Message]:
         """Poll until stopped. Back off on connection errors, rate limits and 5xx."""
         if interval <= 0:
             raise ValueError("轮询间隔必须大于零")
@@ -244,7 +296,7 @@ class Client:
         delay = interval
         while not stop.is_set():
             try:
-                messages = self.poll()
+                messages = self.poll(include_sent=include_sent)
             except (APIError, NetworkError) as exc:
                 if isinstance(exc, APIError) and exc.status_code < 500 and exc.status_code != 429:
                     raise

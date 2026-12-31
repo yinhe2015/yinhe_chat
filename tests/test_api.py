@@ -112,6 +112,8 @@ class ChatTests(unittest.TestCase):
     def test_legacy_key_slot_survives_rename(self):
         with self.app.app_context(), db() as conn:
             conn.execute('ALTER TABLE users DROP COLUMN legacy_username')
+            conn.execute('ALTER TABLE messages DROP COLUMN peer_id')
+            conn.execute('ALTER TABLE files DROP COLUMN shared')
             conn.execute('PRAGMA user_version=1')
         config = {k: self.app.config[k] for k in ('DATABASE', 'UPLOADS', 'TESTING')}
         client = create_app(config).test_client()
@@ -124,3 +126,30 @@ class ChatTests(unittest.TestCase):
         client.post('/api/register', json=dict(username='alice', password='another'))
         data = client.post('/api/login', json=dict(username='alice', password='another')).json
         self.assertIsNone(data['legacy_username'])
+
+    def test_space_boundaries(self):
+        url = '/api/spaces/assistant'
+        a, b = self.headers['alice'], self.headers['bob']
+        for space in ('assistant', 'shared'):
+            endpoint = '/api/spaces/' + space
+            self.assertEqual(self.client.get(endpoint).status_code, 401)
+            self.assertEqual(self.client.post(endpoint, json={}).status_code, 401)
+        self.assertEqual(self.client.get('/api/spaces/unknown', headers=a).status_code, 404)
+        key = self.client.get(url, headers=a).json['key']
+        other = self.client.get(url+'?owner=1', headers=b).json
+        self.assertNotEqual(other['key'], key)
+        self.assertEqual(self.client.post(url, headers=a, json=dict(ciphertext='!!', iv='?')).status_code, 400)
+        data = dict(owner=1, sender_id=1, ciphertext='A'*32, iv='A'*16)
+        self.assertEqual(self.client.post(url, headers=b, json=data).status_code, 200)
+        self.assertEqual(self.client.get(url, headers=a).json['messages'], [])
+        self.assertEqual(self.client.get(url, headers=b).json['messages'][0]['sender'], 'bob')
+        with self.app.app_context(), db() as conn:
+            conn.executemany('INSERT INTO space_messages(owner,sender_id,ciphertext,iv,created_at) '
+                             'VALUES(1,1,?,?,unixepoch())', [('A'*32, 'A'*16)]*101)
+        page = self.client.get(url, headers=a).json
+        self.assertTrue(page['more'])
+        self.assertEqual(len(page['messages']), 100)
+        last = page['messages'][-1]['id']
+        next_page = self.client.get(f'{url}?after={last}', headers=a).json
+        self.assertFalse(next_page['more'])
+        self.assertEqual(len(next_page['messages']), 1)

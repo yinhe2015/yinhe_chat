@@ -50,6 +50,28 @@ with Client(server) as chat:
 
 当前密码错误会抛出 `APIError`（403），会话仍然有效。收到 401 时 SDK 清空会话，可重新调用 `login()`。其他设备上的旧版 SDK 请在改名前升级至 0.4.0 或更高版本。
 
+## 多端同步与两个固定会话（0.5.0 起）
+
+`send_message()` 和 `send_file()` 会同步给本账号的其他已登记设备。默认 `poll()` 和 `listen()` 只返回收到的私聊，避免机器人回复自己。需要显示其他设备的已发消息时，使用 `poll(include_sent=True)` 或 `listen(include_sent=True)`。用 `msg.peer` 选择联系人，`msg.outgoing` 判断是否为自己发出。
+
+文件传输助手使用 `assistant`，仅自己的账号可访问。共享消息使用 `shared`，所有已登录用户均可访问，包括后来注册的用户。这两个会话的密钥由服务器管理，记录可跨设备重复读取，与私聊收件队列分开。
+
+```python
+with Client(server) as chat:
+    chat.login(username, password)
+    chat.send_space_message("assistant", "待办事项")
+    chat.send_space_file("assistant", "notes.txt")
+    for msg in chat.space_history("assistant"):
+        if msg.type == "file":
+            data = chat.download_file(msg)
+    chat.send_space_message("shared", "大家好！")
+    # 每个会话分别保存最后处理的消息 ID，首次读取从 0 开始
+    for msg in chat.space_history("shared", after=0):
+        print(msg.id, msg.sender, msg.type)
+```
+
+`send_space_message(space, text)` 和 `send_space_file(space, path)` 返回消息 ID。`space_history(space, after=0)` 返回按 ID 递增的 `Message` 列表，只包含大于 `after` 的记录。`msg.space` 为会话名，私聊时为 `None`。
+
 ## 拉取和监听
 
 `poll()` 一次返回所有待收消息，类型为 `list[Message]`。需要持续收件时，用 `listen(interval=3, stop=None)` 迭代消息，间隔单位为秒。以下示例将每条消息交给应用提供的函数，只有应用明确返回文本时才发送回复。
@@ -95,9 +117,9 @@ def save_attachment(chat: Client, msg: Message, directory: Path):
 
 `ChatError` 的子类包括 `APIError`（带 `status_code`）、`NetworkError` 和 `KeyConflict`。本地 PEM 损坏或格式不符时会抛出 `KeyConflict`，请恢复备份。
 
-- 网页和多个 SDK 可同时登录同一账号。各设备独立接收登记后发给该账号的文本和文件，消息 ID 一致。登出不影响其他设备，重新登录可收取本设备的离线消息。其他设备发出的消息不会回送给自己。
-- 私钥默认按服务器地址和用户名保存在 `~/.yinhe-chat/keys/`。备份未加密的 PEM 并限制访问权限。同机运行多个独立监听程序时，可分别使用 `Client(server, key_dir="./bot-a")` 和 `Client(server, key_dir="./bot-b")`。共享私钥的实例会竞争同一队列。多个独立机器人都可能回复同一条消息，按需用消息 ID 去重。
-- 服务端按设备在拉取时标记投递。进程中断或解密失败后无法再次拉取该设备已投递的消息。切换到空密钥目录会登记新设备，无法接收旧设备的积压消息。升级时请同步更新服务端、网页与 SDK。
+- 网页和多个 SDK 可同时登录同一账号。各设备独立接收登记后发给该账号的文本和文件，消息 ID 一致。登出不影响其他设备，重新登录可收取本设备的离线消息。发送设备不会收到自己的重复副本。
+- 私钥默认按服务器地址和账号标识保存在 `~/.yinhe-chat/keys/`。备份未加密的 PEM 并限制访问权限。同机运行多个独立监听程序时，可分别使用 `Client(server, key_dir="./bot-a")` 和 `Client(server, key_dir="./bot-b")`。共享私钥的实例会竞争同一队列。多个独立机器人都可能回复同一条消息，按需用消息 ID 去重。
+- 私聊按设备在拉取时标记投递。进程中断或解密失败后无法再次拉取该设备已投递的消息。切换到空密钥目录会登记新设备，无法接收旧设备的积压消息。升级时请同步更新服务端、网页与 SDK。
 - HTTP 仅用于 localhost 或可信局域网测试，请使用临时密码。公网连接请直接使用 HTTPS，避免首次请求明文发送密码或令牌。应用尚未验证聊天双方的公钥身份。
 
 ## 开发测试

@@ -6,6 +6,7 @@ from werkzeug.exceptions import HTTPException
 import auth
 import files
 import messages
+import spaces
 from db import close_db, initialize
 
 
@@ -22,7 +23,7 @@ def create_app(config=None):
     with app.app_context():
         initialize()
 
-    for module in (auth, messages, files):
+    for module in (auth, messages, files, spaces):
         app.register_blueprint(module.bp, url_prefix='/api')
 
     @app.get('/')
