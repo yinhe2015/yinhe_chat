@@ -95,3 +95,32 @@ class ChatTests(unittest.TestCase):
                                      json={'public_key': keys[1]}).status_code, 200)
         batch = client.get('/api/messages/pending', headers=headers).json['messages']
         self.assertEqual([(m['id'], m['sender_key']) for m in batch], [(1, keys[0])])
+
+    def test_account_auth_and_confirmation(self):
+        for action in ('rename', 'password', 'delete'):
+            self.assertEqual(self.client.post('/api/account/' + action, json={}).status_code, 401)
+        h = self.headers['alice']
+        for confirm in (False, None, "true", 1):
+            res = self.client.post('/api/account/delete', headers=h,
+                                   json=dict(current_password='temp-secret', confirm=confirm))
+            self.assertEqual(res.status_code, 400)
+        self.assertEqual(self.client.get('/api/account', headers=h).json['username'], 'alice')
+        self.assertEqual(self.client.post('/api/account/delete', headers=h,
+                         json=dict(current_password='temp-secret', confirm=True)).status_code, 200)
+        self.assertEqual(self.client.get('/api/users', headers=h).status_code, 401)
+
+    def test_legacy_key_slot_survives_rename(self):
+        with self.app.app_context(), db() as conn:
+            conn.execute('ALTER TABLE users DROP COLUMN legacy_username')
+            conn.execute('PRAGMA user_version=1')
+        config = {k: self.app.config[k] for k in ('DATABASE', 'UPLOADS', 'TESTING')}
+        client = create_app(config).test_client()
+        res = client.post('/api/account/rename', headers=self.headers['alice'],
+                          json=dict(new_username='alice2', current_password='temp-secret'))
+        self.assertEqual(res.status_code, 200)
+        client = create_app(config).test_client()
+        data = client.post('/api/login', json=dict(username='alice2', password='temp-secret')).json
+        self.assertEqual(data['legacy_username'], 'alice')
+        client.post('/api/register', json=dict(username='alice', password='another'))
+        data = client.post('/api/login', json=dict(username='alice', password='another')).json
+        self.assertIsNone(data['legacy_username'])

@@ -62,7 +62,13 @@ def initialize():
     conn.executescript(SCHEMA)
     with conn:
         conn.execute('BEGIN IMMEDIATE')
-        if conn.execute('PRAGMA user_version').fetchone()[0] >= 1:
+        version = conn.execute('PRAGMA user_version').fetchone()[0]
+        if version < 2:
+            # Older devices locate private keys by the name used before this upgrade.
+            conn.execute('ALTER TABLE users ADD COLUMN legacy_username TEXT')
+            conn.execute('UPDATE users SET legacy_username=username')
+            conn.execute('PRAGMA user_version=2')
+        if version >= 1:
             return
         conn.execute('ALTER TABLE tokens ADD COLUMN device_id INTEGER REFERENCES devices(id)')
         conn.execute('ALTER TABLE messages ADD COLUMN sender_device INTEGER REFERENCES devices(id)')
@@ -82,4 +88,3 @@ def initialize():
                          'sender_device=(SELECT id FROM devices WHERE user_id=sender_id), '
                          'receiver_device=(SELECT id FROM devices WHERE user_id=receiver_id) '
                          'WHERE delivered=0')
-        conn.execute('PRAGMA user_version=1')

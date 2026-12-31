@@ -58,6 +58,8 @@ class Client:
         except httpx.RequestError as exc:
             raise NetworkError("聊天服务器连接失败或超时") from exc
         if not response.is_success:
+            if response.status_code == 401:
+                self._clear_session()
             try:
                 detail = response.json()["error"]
             except (KeyError, TypeError, ValueError):
@@ -79,7 +81,9 @@ class Client:
         }).json()
         self._http.headers["Authorization"] = "Bearer " + data["token"]
         try:
-            path = crypto.key_path(self.key_dir, self.server, username)
+            # Legacy servers and pre-upgrade accounts used the original username.
+            slot = data.get("legacy_username", username) or f"\0uid:{data['user_id']}"
+            path = crypto.key_path(self.key_dir, self.server, slot)
             key = crypto.private_key(path, create=True)
             self._request("POST", "devices", json={"public_key": crypto.public_jwk(key)})
         except BaseException:
@@ -95,8 +99,33 @@ class Client:
         try:
             self._request("POST", "logout")
         finally:
-            del self._http.headers["Authorization"]
-            self.username = self._private = None
+            self._clear_session()
+
+    def _clear_session(self) -> None:
+        self._http.headers.pop("Authorization", None)
+        self.username = self._private = None
+
+    def rename(self, new_username: str, current_password: str) -> None:
+        """Change the login name and invalidate sessions on other devices."""
+        data = self._request("POST", "account/rename", json={
+            "new_username": new_username, "current_password": current_password
+        }).json()
+        self.username = data["username"]
+
+    def change_password(self, current_password: str, new_password: str) -> None:
+        """Change credentials without ending the current session."""
+        self._request("POST", "account/password", json={
+            "current_password": current_password, "new_password": new_password
+        })
+
+    def delete_account(self, current_password: str, *, confirm: bool = False) -> None:
+        """Permanently delete the account and associated server data."""
+        if confirm is not True:
+            raise ValueError("永久注销账号需要明确指定 confirm=True")
+        self._request("POST", "account/delete", json={
+            "current_password": current_password, "confirm": True
+        })
+        self._clear_session()
 
     def close(self) -> None:
         """Best-effort token revocation. Use logout() to check for revocation errors."""

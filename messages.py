@@ -10,9 +10,6 @@ bp = Blueprint('messages', __name__)
 @authenticated
 def send():
     name, = fields('receiver')
-    recipient = receiver_id(name)
-    if recipient == g.uid:
-        abort(400, '请选择其他用户')
     data = request.get_json()
     copies = data.get('copies', [data])
     if not isinstance(copies, list) or not copies:
@@ -28,6 +25,11 @@ def send():
         abort(400, '密文或 IV 格式错误')
     with db() as conn:
         conn.execute('BEGIN IMMEDIATE')
+        recipient = receiver_id(name)
+        if recipient == g.uid:
+            abort(400, '请选择其他用户')
+        if data.get('receiver_id', recipient) != recipient:
+            abort(409, '联系人已变更，请重新选择')
         targets = [d['id'] for d in devices(recipient)]
         if not g.device and (targets or devices(g.uid)):
             abort(409, '请升级客户端并重新登录')
@@ -56,7 +58,7 @@ def pending():
             abort(409, '请升级客户端并重新登录')
         args = (g.uid, g.device)
         rows = conn.execute(
-            'SELECT coalesce(m.logical_id,m.id) AS id,u.username AS sender,'
+            'SELECT coalesce(m.logical_id,m.id) AS id,m.sender_id,u.username AS sender,'
             'd.public_key AS sender_key,m.ciphertext,m.iv,m.created_at '
             'FROM messages m JOIN users u ON u.id=m.sender_id '
             'LEFT JOIN devices d ON d.id=m.sender_device '

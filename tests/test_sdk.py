@@ -75,7 +75,7 @@ class SDKTests(unittest.TestCase):
 
     def test_corrupt_key_is_not_replaced(self):
         self.bob.logout()
-        path = _crypto.key_path(self.root / "keys", self.url, "bob")
+        path = _crypto.key_path(self.root / "keys", self.url, "\0uid:2")
         path.write_bytes(b"invalid")
         with self.assertRaises(KeyConflict):
             self.bob.login("bob", "temp")
@@ -142,3 +142,64 @@ class SDKTests(unittest.TestCase):
         with self.assertRaises(APIError) as error:
             next(self.bob.listen())
         self.assertEqual(error.exception.status_code, 401)
+
+    def test_rename_and_password_across_devices(self):
+        with Client(self.url, key_dir=self.root/"second") as other:
+            other.login("bob", "temp")
+            self.alice.send_message("bob", "改名前的消息")
+            for name, password, code in [("小星 #1", "temp", 409), ("bad/name", "temp", 400),
+                                         ("new", "wrong", 403), ("bob", "temp", 400)]:
+                with self.assertRaises(APIError) as error:
+                    self.bob.rename(name, password)
+                self.assertEqual(error.exception.status_code, code)
+                self.assertEqual(self.bob.username, "bob")
+            self.bob.rename("小月", "temp")
+            self.assertEqual(self.bob.username, "小月")
+            self.assertEqual(self.bob.poll()[0].text, "改名前的消息")
+            self.assertEqual(self.alice.users(), ["小星 #1", "小月"])
+            with self.assertRaises(APIError):
+                other.poll()
+            self.assertIsNone(other.username)
+            with self.assertRaises(APIError):
+                other.login("bob", "temp")
+            other.login("小月", "temp")
+            self.assertEqual(other.poll()[0].text, "改名前的消息")
+            with self.assertRaises(APIError):
+                self.bob.change_password("wrong", "new")
+            self.bob.change_password("temp", "new")
+            with self.assertRaises(APIError):
+                other.users()
+            with self.assertRaises(APIError):
+                other.login("小月", "temp")
+            other.login("小月", "new")
+            self.bob.send_message("小星 #1", "改密后")
+            self.assertEqual(self.alice.poll()[0].sender, "小月")
+            self.bob.logout()
+            self.alice.send_message("小月", "离线")
+            self.bob.login("小月", "new")
+            self.assertEqual(self.bob.poll()[0].text, "离线")
+
+    def test_delete_only_own_data(self):
+        other = self.account("other")
+        path = self.root / "file.txt"
+        path.write_text("hello")
+        self.alice.send_file("bob", path)
+        self.bob.send_file("小星 #1", path)
+        self.alice.send_file("other", path)
+        with self.assertRaises(ValueError):
+            self.bob.delete_account("temp")
+        with self.assertRaises(APIError):
+            self.bob.delete_account("wrong", confirm=True)
+        self.assertEqual(len(list((self.root/"uploads").iterdir())), 3)
+        self.bob.delete_account("temp", confirm=True)
+        self.assertIsNone(self.bob.username)
+        self.assertEqual(self.alice.users(), ["小星 #1", "other"])
+        self.assertEqual(self.alice.poll(), [])
+        self.assertEqual(len(list((self.root/"uploads").iterdir())), 1)
+        self.assertEqual(other.download_file(other.poll()[0]), path.read_bytes())
+        with self.app.app_context():
+            self.assertEqual(db().execute("PRAGMA foreign_key_check").fetchall(), [])
+        with self.assertRaises(APIError):
+            self.bob.login("bob", "temp")
+        replacement = self.account("bob")
+        self.assertEqual(replacement.poll(), [])

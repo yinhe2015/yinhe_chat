@@ -14,11 +14,14 @@ def upload():
     name = request.form.get('filename')
     if part is None or not name or not request.form.get('receiver'):
         abort(400, '请选择文件和接收人')
-    uid = receiver_id(request.form['receiver'])
     path = Path(current_app.config['UPLOADS']) / uuid4().hex
     try:
         part.save(path)
         with db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            uid = receiver_id(request.form['receiver'])
+            if request.form.get('receiver_id', str(uid)) != str(uid):
+                abort(409, '联系人已变更，请重新选择')
             fid = conn.execute(
                 'INSERT INTO files(sender_id,receiver_id,filename,stored_name,size,created_at) '
                 'VALUES(?,?,?,?,?,unixepoch())', (g.uid, uid, name, path.name, path.stat().st_size)

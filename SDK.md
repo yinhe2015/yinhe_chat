@@ -32,6 +32,24 @@ def send_text(username: str, password: str, receiver: str, text: str) -> int:
 - `send_message(receiver, text)` 和 `send_file(receiver, path)` 返回消息 ID。路径可以是字符串或 `pathlib.Path`。文件上传请求含表单和认证标签总计不超过 20 MiB。
 - 登录令牌只保存在内存中。退出 with 块会尝试登出并关闭连接。也可显式调用 `logout()` 检查令牌撤销是否成功，最后调用 `close()` 释放连接。
 
+## 账号管理（0.4.0 起）
+
+先使用 `login()` 登录。以下方法成功时返回 `None`。改名和改密码会撤销其他会话，当前客户端可以继续收发消息。
+
+```python
+with Client(server) as chat:
+    chat.login(username, password)
+    chat.rename(new_username="星河", current_password=password)
+    print(chat.username)  # 星河
+    chat.change_password(current_password=password, new_password=new_password)
+```
+
+- `rename(new_username, current_password)` 更改登录名。用户名重复时返回 HTTP 409。保留原服务器地址和密钥目录，改名后可继续接收原设备的离线消息。
+- `change_password(current_password, new_password)` 要求新密码非空，且与原密码不同。
+- `delete_account(current_password, *, confirm=True)` 永久注销账号。省略确认参数或传入非 `True` 的值时在本地抛出 `ValueError`。成功后清空客户端会话，删除服务器上该账号、设备及与其相关的全部消息和文件。SDK 保留本地 PEM 文件。仅退出登录请使用 `logout()`。
+
+当前密码错误会抛出 `APIError`（403），会话仍然有效。收到 401 时 SDK 清空会话，可重新调用 `login()`。其他设备上的旧版 SDK 请在改名前升级至 0.4.0 或更高版本。
+
 ## 拉取和监听
 
 `poll()` 一次返回所有待收消息，类型为 `list[Message]`。需要持续收件时，用 `listen(interval=3, stop=None)` 迭代消息，间隔单位为秒。以下示例将每条消息交给应用提供的函数，只有应用明确返回文本时才发送回复。
