@@ -120,7 +120,8 @@ textarea { flex:1; resize:none; font-size:16px }
   .orbit { width:210px; left:auto; right:-28px }
   .entry { padding:32px 8% }
 }
-@media(max-width:720px), (max-height:500px) and (pointer:coarse) {
+/* Compact phone controls, including landscape with a mouse or trackpad. */
+@media (max-width:720px), (max-width:1024px) and (max-height:720px), (orientation:landscape) and (pointer:coarse) {
   .shell { width:100%; border-radius:0; grid-template-columns:minmax(0,1fr); height:100dvh; grid-template-rows:minmax(0,1fr); box-shadow:none }
   .shell > header,.shell > aside { display:none }
   .title { position:relative; flex:none; padding:0 12px; height:44px; gap:8px }
@@ -142,10 +143,50 @@ textarea { flex:1; resize:none; font-size:16px }
   }
   #mobile-settings {
     display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
-    padding:0; min-width:44px; height:44px; border:0; font-size:11px; line-height:1.1; color:#435577;
+    transition:background-color .15s; padding:0; min-width:44px; height:44px; border:0; font-size:11px; line-height:1.1; color:#435577;
   }
   #mobile-settings svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round }
   fieldset { flex:1; padding:0; border:0; gap:6px }
   fieldset button { flex:none; padding:8px 10px; min-height:44px }
   textarea { padding:8px 10px; height:44px }
+}
+
+/* Keep the conversation list on the left when a phone is turned sideways. */
+@media (orientation:landscape) and (min-width:480px) and (max-width:1024px) and (max-height:720px),
+       (orientation:landscape) and (min-width:480px) and (pointer:coarse) {
+  .shell {
+    --rail:clamp(144px,24vw,248px);
+    --settings-height:calc(51px + max(6px, env(safe-area-inset-bottom)));
+    position:relative; grid-template-columns:var(--rail) minmax(0,1fr);
+  }
+  .shell > aside {
+    display:block; margin-bottom:var(--settings-height); padding:6px;
+    border-right:1px solid #e1e7f1; overscroll-behavior:contain;
+  }
+  .shell > aside h3 { margin:6px 8px 2px; font-size:12px; color:#61708a }
+  .shell > aside #spaces { padding-bottom:5px; margin:0 }
+  .shell > aside button { padding:9px 8px; font-size:14px; min-height:42px }
+  .shell > aside #spaces button { gap:5px }
+  .shell > aside #spaces svg { width:16px; height:16px; flex:none }
+  .shell > aside .unread { position:relative }
+  .shell > aside .unread::before { content:''; position:absolute; right:4px; top:6px; width:7px; height:7px; border-radius:50%; background:#315de2 }
+  #switch-chat,#peer::after,.shell:has(.unread) #peer::before { display:none }
+  #peer { padding:0 }
+  #compose { padding-left:8px }
+  #mobile-settings {
+    position:absolute; left:0; bottom:0; width:var(--rail); height:var(--settings-height);
+    border-radius:0; border-top:1px solid #e1e7f1; border-right:1px solid #e1e7f1;
+    background:#f6f8fe; color:#234fbf; gap:8px; font-size:14px; flex-direction:row;
+    justify-content:flex-start; padding:0 16px env(safe-area-inset-bottom);
+  }
+  #mobile-settings:hover { background:#e0e9ff }
+  #mobile-settings svg { width:18px; height:18px }
+  #account[data-mode=menu] form {
+    display:grid; grid-template-columns:36% minmax(0,1fr); align-items:start;
+  }
+  #account[data-mode=menu] .account-bar { grid-column:1/-1 }
+  #account[data-mode=menu] .actions { grid-column:2; grid-row:2/4; margin:16px 16px 0 0 }
+  #account[data-mode=menu] #profile { padding:18px 18px 12px }
+  #account[data-mode=menu] #mobile-logout { grid-column:1; margin:0 16px }
+  #account[data-mode=menu] #logout-error { grid-column:1/-1 }
 }

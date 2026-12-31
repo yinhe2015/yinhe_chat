@@ -99,8 +99,10 @@ async function start() {
   }
   $('#close-chats').onclick = () => picker.close()
   picker.onclose = () => $('.shell').insertBefore(sidebar, $('.room'))
-  const compact = matchMedia('(max-width:720px), (max-height:500px) and (pointer:coarse)')
-  compact.onchange = () => { if (!compact.matches && picker.open) picker.close() }
+  // Return the same sidebar to the grid when rotating with the picker open.
+  new ResizeObserver(() => {
+    if (picker.open && !switchChat.getClientRects().length) picker.close()
+  }).observe(switchChat)
 
   let active
   function select(id) {

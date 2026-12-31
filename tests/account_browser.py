@@ -34,8 +34,30 @@ def check(browser, url):
     a.click('#switch-chat')
     a.click('#shared')
     expect(a.locator('#audience')).to_have_text('所有登录用户可见')
+    a.fill('textarea', '旋转时的草稿')
     a.click('#switch-chat')
+    for width, height in [(844, 390), (568, 320), (960, 540)]:
+        a.set_viewport_size({'width': width, 'height': height})
+        expect(a.locator('#chats')).to_be_hidden()
+        expect(a.locator('.shell > aside')).to_be_visible()
+        expect(a.locator('#switch-chat')).to_be_hidden()
+        expect(a.locator('header')).to_be_hidden()
+        expect(a.locator('textarea')).to_have_value('旋转时的草稿')
+        rail = a.locator('aside').bounding_box()
+        settings = a.locator('#mobile-settings').bounding_box()
+        thread = a.locator('#thread').bounding_box()
+        assert settings['x'] == rail['x'] == 0
+        assert abs(settings['width'] - rail['width']) < 1
+        assert settings['y'] + settings['height'] == height
+        assert thread['x'] == rail['width'] and thread['height'] >= height - 105
+    a.click('#mobile-settings')
+    expect(a.locator('#mobile-logout')).to_be_in_viewport()
+    a.click('#close-account')
     a.get_by_role('button', name='小月', exact=True).click()
+    a.set_viewport_size({'width': 360, 'height': 720})
+    expect(a.locator('#switch-chat')).to_be_visible()
+    expect(a.locator('aside')).to_be_hidden()
+    expect(a.locator('#peer')).to_have_text('小月')
     a.fill('textarea', '改名前')
     a.click('.primary')
     expect(b.locator('article')).to_contain_text('改名前')
